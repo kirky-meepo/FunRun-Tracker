@@ -13,8 +13,9 @@ security definer
 set search_path = ''
 as $$
 begin
+  -- left() keeps a very long name from failing the profile's length check.
   insert into public.profiles (id, full_name)
-  values (new.id, coalesce(trim(new.raw_user_meta_data ->> 'full_name'), ''));
+  values (new.id, left(coalesce(trim(new.raw_user_meta_data ->> 'full_name'), ''), 100));
   return new;
 end;
 $$;
@@ -26,7 +27,7 @@ create or replace trigger on_auth_user_created
 -- Accounts that already existed before this script ran (for example after
 -- 00_reset.sql) get their profile row back, as runners.
 insert into public.profiles (id, full_name)
-select id, coalesce(trim(raw_user_meta_data ->> 'full_name'), '')
+select id, left(coalesce(trim(raw_user_meta_data ->> 'full_name'), ''), 100)
 from auth.users
 on conflict (id) do nothing;
 
@@ -174,3 +175,17 @@ $$;
 create or replace trigger event_categories_check_change
   before insert or update or delete on public.event_categories
   for each row execute function public.check_category_change();
+
+-- ---------------------------------------------------------------------------
+-- 6. These functions only run as triggers, so nobody needs to call them
+--    directly. Supabase lets every API role call new functions by default;
+--    take that away. Triggers still fire: Postgres checks this permission
+--    only when the trigger is created, not each time it runs.
+-- ---------------------------------------------------------------------------
+revoke execute on function
+  public.handle_new_user(),
+  public.prevent_role_change(),
+  public.check_event_update(),
+  public.check_event_delete(),
+  public.check_category_change()
+from public, anon, authenticated;

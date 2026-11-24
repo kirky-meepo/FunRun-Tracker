@@ -1,0 +1,222 @@
+-- FunRun Tracker: sample data for the demo and the database tests.
+-- Run AFTER 01 to 05 and AFTER `npm run accounts` (which creates the accounts).
+-- Running it again only promotes the organizers again; it never adds a second
+-- copy of the demo events.
+--
+-- What it adds (organizer: demo.organizer@example.com):
+--   1. Rizal Park Sunrise Run   published, 10 days away (weather forecast shows),
+--                               three registrations to mark paid and scan
+--   2. Quezon City Night Run    published, 30 days away (beyond the 16-day
+--                               forecast, so the app shows the fallback, TC-06)
+--   3. Marikina River Fun Run   completed two weeks ago, results published:
+--                               5K with two tied times, 10K with one DNF
+--   4. Bonifacio Day Run        draft, to show publishing and deleting a draft
+-- Dates are relative to when this file runs (Philippine time).
+
+do $$
+declare
+  v_today date := (now() at time zone 'Asia/Manila')::date;
+  v_organizer uuid;
+  v_runners uuid[];
+  v_event uuid;
+  v_start timestamptz;
+  v_3k uuid;
+  v_5k uuid;
+  v_10k uuid;
+begin
+  -- -------------------------------------------------------------------------
+  -- Organizers. Every new account is a runner; only the administrator (this
+  -- SQL editor) can promote one.
+  -- -------------------------------------------------------------------------
+  update public.profiles
+  set role = 'organizer'
+  where id in (
+    select id from auth.users
+    where email in (
+      'demo.organizer@example.com',
+      'test.organizer1@example.com',
+      'test.organizer2@example.com'
+    )
+  );
+
+  select id into v_organizer from auth.users where email = 'demo.organizer@example.com';
+
+  select array_agg(id order by email) into v_runners
+  from auth.users
+  where email in (
+    'demo.runner1@example.com', 'demo.runner2@example.com', 'demo.runner3@example.com',
+    'demo.runner4@example.com', 'demo.runner5@example.com', 'demo.runner6@example.com'
+  );
+
+  if v_organizer is null or coalesce(array_length(v_runners, 1), 0) < 6 then
+    raise exception 'The demo accounts do not exist yet. Run "npm run accounts" first, then run this file again.';
+  end if;
+
+  -- Checked by name, so it also works after the demo events were given to
+  -- another organizer (supabase/make_organizer.sql).
+  if exists (select 1 from public.events where name = 'Rizal Park Sunrise Run') then
+    raise notice 'The demo events already exist, so no events were added.';
+    return;
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 1. Rizal Park Sunrise Run: within the 16-day weather forecast range.
+  -- -------------------------------------------------------------------------
+  v_start := (v_today + 10 + time '05:30') at time zone 'Asia/Manila';
+
+  insert into public.events (
+    organizer_id, name, description, start_at, venue_name, venue_address,
+    latitude, longitude, registration_deadline, status
+  )
+  values (
+    v_organizer,
+    'Rizal Park Sunrise Run',
+    'An early-morning run around Rizal Park. Race kits include a shirt and a bib.',
+    v_start,
+    'Rizal Park',
+    'Roxas Boulevard, Ermita, Manila',
+    14.5826, 120.9787,
+    v_start - interval '3 days',
+    'published'
+  )
+  returning id into v_event;
+
+  insert into public.event_categories (event_id, name, distance_km, slot_limit, fee)
+  values (v_event, '3K', 3, 100, 0) returning id into v_3k;
+  insert into public.event_categories (event_id, name, distance_km, slot_limit, fee)
+  values (v_event, '5K', 5, 80, 500) returning id into v_5k;
+  insert into public.event_categories (event_id, name, distance_km, slot_limit, fee)
+  values (v_event, '10K', 10, 50, 800) returning id into v_10k;
+
+  -- Paid (ready to scan), unpaid (mark as paid first, due in 3 days), and free.
+  insert into public.registrations
+    (user_id, event_id, category_id, shirt_size, bib_number, payment_status,
+     paid_at, paid_by, payment_reference, payment_due_at)
+  values
+    (v_runners[1], v_event, v_5k, 'M', 1, 'paid', now(), v_organizer, 'OR-0001', null),
+    (v_runners[2], v_event, v_10k, 'S', 2, 'unpaid', null, null, null, now() + interval '3 days'),
+    (v_runners[3], v_event, v_3k, 'L', 3, 'not_required', null, null, null, null);
+
+  -- -------------------------------------------------------------------------
+  -- 2. Quezon City Night Run: beyond the 16-day forecast range.
+  -- -------------------------------------------------------------------------
+  v_start := (v_today + 30 + time '18:00') at time zone 'Asia/Manila';
+
+  insert into public.events (
+    organizer_id, name, description, start_at, venue_name, venue_address,
+    latitude, longitude, registration_deadline, status
+  )
+  values (
+    v_organizer,
+    'Quezon City Night Run',
+    'An evening run around the Quezon Memorial Circle.',
+    v_start,
+    'Quezon Memorial Circle',
+    'Elliptical Road, Diliman, Quezon City',
+    14.6516, 121.0493,
+    v_start - interval '5 days',
+    'published'
+  )
+  returning id into v_event;
+
+  insert into public.event_categories (event_id, name, distance_km, slot_limit, fee)
+  values
+    (v_event, '5K', 5, 150, 450),
+    (v_event, '10K', 10, 100, 650);
+
+  -- -------------------------------------------------------------------------
+  -- 3. Marikina River Fun Run: finished two weeks ago, results published.
+  --    Inserted as published, then completed, because categories of a
+  --    completed event cannot be added (02_triggers.sql).
+  -- -------------------------------------------------------------------------
+  v_start := (v_today - 14 + time '05:00') at time zone 'Asia/Manila';
+
+  insert into public.events (
+    organizer_id, name, description, start_at, venue_name, venue_address,
+    latitude, longitude, registration_deadline, status
+  )
+  values (
+    v_organizer,
+    'Marikina River Fun Run',
+    'A flat route along the Marikina River Park.',
+    v_start,
+    'Marikina River Park',
+    'Sumulong Highway, Marikina City',
+    14.6331, 121.0950,
+    v_start - interval '3 days',
+    'published'
+  )
+  returning id into v_event;
+
+  insert into public.event_categories (event_id, name, distance_km, slot_limit, fee)
+  values (v_event, '5K', 5, 50, 400) returning id into v_5k;
+  insert into public.event_categories (event_id, name, distance_km, slot_limit, fee)
+  values (v_event, '10K', 10, 50, 600) returning id into v_10k;
+
+  -- Everyone paid, claimed their kit the day before, and checked in.
+  insert into public.registrations (
+    user_id, event_id, category_id, shirt_size, bib_number, payment_status,
+    paid_at, paid_by, kit_claimed_at, checked_in_at, scanned_by, created_at
+  )
+  select
+    v_runners[n],
+    v_event,
+    case when n <= 3 then v_5k else v_10k end,
+    (array['M', 'S', 'L', 'M', 'XL', 'S'])[n],
+    n,
+    'paid',
+    v_start - interval '8 days',
+    v_organizer,
+    v_start - interval '1 day',
+    v_start - interval '30 minutes',
+    v_organizer,
+    v_start - interval '10 days'
+  from generate_series(1, 6) as n;
+
+  -- 5K: bibs 2 and 3 tie, so both are ranked 2nd.
+  -- 10K: bib 5 wins, bib 6 did not finish (listed last).
+  insert into public.results (registration_id, finish_time, result_status, encoded_by, updated_at)
+  select r.id, x.finish_time, x.result_status, v_organizer, v_start + interval '3 hours'
+  from public.registrations r
+  join (
+    values
+      (1, interval '00:24:10', 'finished'),
+      (2, interval '00:26:45', 'finished'),
+      (3, interval '00:26:45', 'finished'),
+      (4, interval '00:52:20', 'finished'),
+      (5, interval '00:49:05', 'finished'),
+      (6, null::interval, 'did_not_finish')
+  ) as x (bib, finish_time, result_status) on x.bib = r.bib_number
+  where r.event_id = v_event;
+
+  update public.events
+  set status = 'completed', results_published = true
+  where id = v_event;
+
+  -- -------------------------------------------------------------------------
+  -- 4. Bonifacio Day Run: a draft, visible only to the demo organizer.
+  -- -------------------------------------------------------------------------
+  v_start := (v_today + 45 + time '05:30') at time zone 'Asia/Manila';
+
+  insert into public.events (
+    organizer_id, name, description, start_at, venue_name, venue_address,
+    latitude, longitude, registration_deadline
+  )
+  values (
+    v_organizer,
+    'Bonifacio Day Run',
+    'Draft: not visible to runners until it is published.',
+    v_start,
+    'Bonifacio Global City',
+    '5th Avenue, Taguig City',
+    14.5509, 121.0503,
+    v_start - interval '7 days'
+  )
+  returning id into v_event;
+
+  insert into public.event_categories (event_id, name, distance_km, slot_limit, fee)
+  values (v_event, '5K', 5, 60, 500);
+
+  raise notice 'Demo events added.';
+end
+$$;

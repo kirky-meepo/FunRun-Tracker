@@ -8,6 +8,9 @@
 
 drop view if exists public.leaderboard;
 drop view if exists public.category_slots;
+drop function if exists private.leaderboard();
+drop function if exists private.category_slots();
+drop schema if exists private;
 
 drop trigger if exists on_auth_user_created on auth.users;
 
@@ -34,7 +37,11 @@ drop function if exists public.register_for_event(uuid, text);
 drop function if exists public.update_registration(uuid, uuid, text);
 drop function if exists public.cancel_registration(uuid);
 drop function if exists public.set_payment_status(uuid, text);
+drop function if exists public.set_payment_status(uuid, text, text);
+drop function if exists public.release_unpaid_registration(uuid);
+drop function if exists public.release_overdue_registrations(uuid);
 drop function if exists public.scan_ticket(uuid, text);
 drop function if exists public.save_result(uuid, integer, text, interval);
 drop function if exists public.publish_results(uuid, boolean);
+drop function if exists public.list_accounts();
 drop function if exists public.delete_my_account();

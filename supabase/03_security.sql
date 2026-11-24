@@ -130,8 +130,9 @@ grant update (name, description, start_at, venue_name, venue_address,
   on public.events to authenticated;
 
 -- event_categories: event_id cannot be changed after insert.
+-- route: the race route drawn by the organizer.
 revoke update on public.event_categories from authenticated;
-grant update (name, distance_km, slot_limit, fee)
+grant update (name, distance_km, slot_limit, fee, route)
   on public.event_categories to authenticated;
 
 -- registrations: read only. All changes go through database functions.

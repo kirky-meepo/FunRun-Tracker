@@ -11,7 +11,7 @@ One JavaScript codebase runs as a website and as an Android app (Expo Go).
 **Runners**
 - Sign up, log in, forgot password (6-digit email code), change password, delete account
 - Profile with a Philippine mobile number and an emergency contact
-- Event list and details with a venue map, race routes, fees, and slots left
+- Event list and details with a venue map, race routes, a race-start weather forecast, fees, and slots left
 - Registration with category and shirt size; edit or cancel before the deadline
 - Registration slip for paying the organizer (payment due 3 days after registering)
 - QR race ticket, saved on the device so it opens without a connection
@@ -24,7 +24,7 @@ One JavaScript codebase runs as a website and as an Android app (Expo Go).
 - Participant list with search (name, bib, slip number), payment recording (OR/GCash reference), and release of overdue unpaid slots
 - Scan: kit claiming and race-day check-in by QR (phone camera) or by name/bib lookup
 - Results: enter finish times, DNF, or DNS by bib, correct them, publish or hide the leaderboard
-- Accounts: every signed-up account and its registrations in the organizer's events
+- Accounts: every signed-up account and its registrations in the organizer's events (emails only for the organizer's own participants)
 
 ## Tech stack
 
@@ -33,6 +33,7 @@ One JavaScript codebase runs as a website and as an Android app (Expo Go).
 | App | React Native 0.88, Expo SDK 58, Expo Router, plain JavaScript |
 | Backend | Supabase: Auth, PostgreSQL, row-level security, RPC functions, views |
 | Maps | Geoapify Static Maps, Routing, and Address Autocomplete |
+| Weather | Open-Meteo hourly forecast (no API key) |
 | QR | `react-native-qrcode-svg` (generate), `expo-camera` (scan) |
 | Hosting | EAS Hosting (web build) |
 
@@ -95,7 +96,8 @@ Supabase Auth settings used by the app:
 | `npm start` | Start the Expo dev server for Expo Go |
 | `npm run deploy` | Build the website and publish it to EAS Hosting |
 | `npm run accounts` | Create the sample and test accounts with complete profiles |
-| `npm run test:db` | Database tests (TC-01 to TC-05, TC-08 to TC-17) against the Supabase project |
+| `npm run test:unit` | Weather logic tests (no database or accounts needed) |
+| `npm run test:db` | Database tests (TC-01 to TC-05, TC-08 to TC-17, and extra payment, release, account, and phone cases) against the Supabase project |
 
 ## Sample data and tests
 
@@ -122,7 +124,7 @@ lib/            Supabase calls, auth, validation, formatting, maps, theme tokens
 supabase/       database SQL
 scripts/        start-app.mjs, create-accounts.mjs
 tests/          database tests
-docs/           project proposal, design system, flowchart
+docs/           proposal, database, user guide, test results, design system, flowchart
 ```
 
 Key files:
@@ -147,6 +149,10 @@ Key files:
 
 ## Documentation
 
+- [APIs and data flow](docs/FunRun-Tracker-APIs-and-Data-Flow.md): every API used, request examples, and diagrams of each feature's data flow
 - [Project proposal](docs/FunRun-Tracker-Project-Proposal.md): requirements, data model, business rules, test cases
+- [Database](docs/FunRun-Tracker-Database.md): tables, rules the database enforces, functions, and who can read what
+- [User guide](docs/FunRun-Tracker-User-Guide.md): how runners and organizers use the app
+- [Test results](docs/FunRun-Tracker-Test-Results.md): results of the database, build, and browser tests
 - [Design system](docs/FunRun-Tracker-Design-System.md): colors, typography, components
 - [Flowchart](docs/FunRun-Tracker-Flowchart.png)

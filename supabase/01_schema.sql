@@ -8,15 +8,33 @@
 -- profiles: one row per account. Email and password stay in Supabase Auth.
 -- The row is created by a trigger on sign-up (see 02_triggers.sql).
 -- ---------------------------------------------------------------------------
+-- Phone numbers are Philippine mobile numbers stored as +639XXXXXXXXX (the app
+-- shows them as 0917 123 4567). The emergency contact must be someone else:
+-- a different number and a different name. Each mobile number can belong to
+-- only one account (index below), so one person cannot register twice for an
+-- event with two accounts.
 create table public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   full_name text not null default '',
-  contact_number text,
+  contact_number text
+    constraint profiles_contact_number_format check (contact_number ~ '^\+639[0-9]{9}$'),
   emergency_contact_name text,
-  emergency_contact_number text,
+  emergency_contact_number text
+    constraint profiles_emergency_number_format check (emergency_contact_number ~ '^\+639[0-9]{9}$'),
   role text not null default 'runner' check (role in ('runner', 'organizer')),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint profiles_emergency_number_differs check (emergency_contact_number <> contact_number),
+  constraint profiles_emergency_name_differs check (
+    nullif(lower(regexp_replace(btrim(emergency_contact_name), '\s+', ' ', 'g')), '')
+      <> lower(regexp_replace(btrim(full_name), '\s+', ' ', 'g'))
+  ),
+  -- Text limits match LIMITS in lib/validation.js.
+  constraint profiles_text_length check (
+    length(full_name) <= 100 and length(emergency_contact_name) <= 100
+  )
 );
+
+create unique index profiles_unique_contact_number on public.profiles (contact_number);
 
 -- ---------------------------------------------------------------------------
 -- events: coordinates are stored so the map and weather need no address lookup.
@@ -38,7 +56,13 @@ create table public.events (
     check (status in ('draft', 'published', 'closed', 'completed', 'cancelled')),
   results_published boolean not null default false,
   created_at timestamptz not null default now(),
-  constraint events_deadline_before_start check (registration_deadline <= start_at)
+  constraint events_deadline_before_start check (registration_deadline <= start_at),
+  constraint events_text_length check (
+    length(name) <= 120
+    and length(description) <= 2000
+    and length(venue_name) <= 120
+    and length(venue_address) <= 250
+  )
 );
 
 -- ---------------------------------------------------------------------------
@@ -53,8 +77,22 @@ create table public.event_categories (
   distance_km numeric(6, 2) not null check (distance_km > 0),
   slot_limit integer not null check (slot_limit > 0),
   fee numeric(10, 2) not null default 0 check (fee >= 0),
+  -- Optional race route, drawn on the event map:
+  --   { "waypoints": [{ "name", "latitude", "longitude" }, ...]   start, stops, finish
+  --     "path": [[latitude, longitude], ...]                     the road path to draw
+  --     "distance_km": 5.1, "loop": true }                        measured length, finish = start
+  route jsonb,
+  constraint event_categories_route_shape check (
+    route is null or (
+      jsonb_typeof(route -> 'waypoints') = 'array'
+      and jsonb_array_length(route -> 'waypoints') between 2 and 12
+      and jsonb_typeof(route -> 'path') = 'array'
+      and jsonb_array_length(route -> 'path') between 2 and 400
+    )
+  ),
   constraint event_categories_unique_name unique (event_id, name),
-  constraint event_categories_id_event_id_key unique (id, event_id)
+  constraint event_categories_id_event_id_key unique (id, event_id),
+  constraint event_categories_text_length check (length(name) <= 40)
 );
 
 -- ---------------------------------------------------------------------------
@@ -73,11 +111,24 @@ create table public.registrations (
   ticket_token uuid not null default gen_random_uuid(),
   status text not null default 'registered' check (status in ('registered', 'cancelled')),
   payment_status text not null check (payment_status in ('not_required', 'unpaid', 'paid')),
+  -- Unpaid registrations must be paid by this time (3 days after registering,
+  -- never after the registration deadline). After it, the organizer may
+  -- release the slot. Empty for free categories and paid registrations.
+  payment_due_at timestamptz,
+  -- Payment record: when, by whom, and how much the organizer marked it paid
+  -- (the category fee at that moment), and an optional official receipt /
+  -- GCash reference number.
+  paid_at timestamptz,
+  paid_by uuid references public.profiles (id) on delete set null,
+  paid_amount numeric(10, 2),
+  payment_reference text check (length(payment_reference) <= 60),
   kit_claimed_at timestamptz,
   checked_in_at timestamptz,
   scanned_by uuid references public.profiles (id) on delete set null,
   created_at timestamptz not null default now(),
   cancelled_at timestamptz,
+  -- Who cancelled: the runner, or the organizer releasing an unpaid slot.
+  cancelled_by uuid references public.profiles (id) on delete set null,
   constraint registrations_category_in_event
     foreign key (category_id, event_id)
     references public.event_categories (id, event_id) on delete restrict,
@@ -85,7 +136,13 @@ create table public.registrations (
   constraint registrations_unique_bib unique (event_id, bib_number),
   constraint registrations_unique_ticket_token unique (ticket_token),
   constraint registrations_cancelled_at_matches_status
-    check ((status = 'cancelled') = (cancelled_at is not null))
+    check ((status = 'cancelled') = (cancelled_at is not null)),
+  constraint registrations_paid_details
+    check ((payment_status = 'paid') = (paid_at is not null)),
+  constraint registrations_paid_amount
+    check ((payment_status = 'paid') = (paid_amount is not null)),
+  constraint registrations_reference_only_when_paid
+    check (payment_reference is null or payment_status = 'paid')
 );
 
 -- One active registration per runner per event. Cancelled rows do not count,
@@ -127,6 +184,8 @@ create index events_status_start_at_idx on public.events (status, start_at);
 create index registrations_user_id_idx on public.registrations (user_id);
 create index registrations_category_id_idx on public.registrations (category_id, event_id);
 create index registrations_scanned_by_idx on public.registrations (scanned_by);
+create index registrations_paid_by_idx on public.registrations (paid_by);
+create index registrations_cancelled_by_idx on public.registrations (cancelled_by);
 create index results_encoded_by_idx on public.results (encoded_by);
 
 -- ---------------------------------------------------------------------------
