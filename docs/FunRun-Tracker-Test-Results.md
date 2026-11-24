@@ -6,7 +6,7 @@ Run on 2026-11-24 against the live Supabase project, with the app built from the
 
 | Check | Result |
 | --- | --- |
-| Database tests (`npm run test:db`) | 22 of 22 passed (71 s) |
+| Database tests (`npm run test:db`) | 30 of 30 passed (93 s) |
 | Weather logic tests (`npm run test:unit`) | 16 of 16 passed |
 | Web build and Android build | Both built with no warnings |
 | Secrets in the built bundles | None found (no test password, no service key) |
@@ -60,9 +60,25 @@ The database suite now has 30 tests. Eight were added after the run above: remov
 | Status path: a draft cannot jump to closed, an event without a category cannot be published, a completed event cannot go back | Pass |
 | Results: refused while the event is open, with no time, at 24:00:00, for a bib that does not exist, and for another organizer's event; publishing with no results is refused | Pass |
 
-Not run yet: the trigger that hides the results again when the last result is removed (it is installed and enabled), and the new tests in the JS suite itself, because both need the temporary test accounts in the live database.
+The same rules, including the trigger that hides the results again when the last result is removed, were then run in the JS suite itself: all 30 tests passed.
 
 The live website (https://funruntracker.expo.app) was also checked after the new deploy, without logging in: it serves the new build (the files match byte for byte), the login, sign-up, and forgot-password pages load at a phone width of 375 px with no sideways scrolling and no console errors, the sign-up name field stops at 100 characters, and every table, view, and function answers a signed-out request with "denied".
+
+## Logged-in browser test on the local app (2026-11-24)
+
+The app was run on this computer (localhost) against the real Supabase project, and driven in a browser with the temporary test accounts. Phone width is 390 px, desktop width is 1280 px.
+
+| Area | What was checked | Result |
+| --- | --- | --- |
+| Runners | Log in; the event is in the feed; the weather card shows a forecast; the deadline says "closes tomorrow at 8:00 AM"; register for the free 5K and the 10K (₱300); the paid slip shows Unpaid, the fee, and the pay-by date; no sideways scrolling | Pass |
+| Organizer | The event page shows the weather card; mark a runner paid with a reference, and the page shows the amount paid (₱300) and the reference; Overview shows ₱300 collected | Pass |
+| Kit claim | A kit is claimed from the name lookup with a confirmation; tapping the same runner again answers "This kit was already claimed." at once, with no prompt and no request to the server | Pass |
+| Remove from event | The button is offered before the kit is claimed and not after; removing a runner asks for confirmation and shows the success message; the participant shows "Removed by organizer" | Pass |
+| Runner after being removed | The runner sees "Removed by organizer" and "The organizer removed this registration" and can register again. The test found one wrong sentence ("You cancelled this registration" for a registration the organizer cancelled), which was fixed and checked again | Pass (after fix) |
+| Results | The Marikina race, which has no results, is no longer listed for runners | Pass |
+| Change password | A wrong current password is refused with a clear message; a weak password, a different confirmation, and reusing the same password are refused; a valid change succeeds; log out asks for confirmation; the new password logs in and the old one is refused | Pass |
+
+Not tested: the camera scanner, forgot password (it needs an emailed code), and a real phone.
 
 ## Browser check (web app, 2026-11-24)
 

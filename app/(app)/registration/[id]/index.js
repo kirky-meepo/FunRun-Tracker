@@ -19,7 +19,7 @@ import { friendlyError, isNetworkError } from '../../../../lib/errors';
 import { useFlash } from '../../../../lib/flash';
 import { formatBib, formatDate, formatDateTime, formatMoney } from '../../../../lib/format';
 import { cancelRegistration, fetchRegistration } from '../../../../lib/registrations';
-import { canCancelRegistration, canEditRegistration, isRegistrationOpen } from '../../../../lib/status';
+import { canCancelRegistration, canEditRegistration, cancelledByOrganizer, isRegistrationOpen } from '../../../../lib/status';
 import { colors, spacing, type } from '../../../../lib/theme';
 import { rememberTicket, savedTicket, withTimeout } from '../../../../lib/tickets';
 import { useLoader } from '../../../../lib/useLoader';
@@ -136,7 +136,10 @@ export default function RegistrationScreen() {
       ) : null}
 
       {registration.status === 'cancelled' ? (
-        <Notice type="info" message={`You cancelled this registration on ${formatDate(registration.cancelled_at)}.`}>
+        <Notice
+          type="info"
+          message={`${cancelledByOrganizer(registration) ? 'The organizer cancelled' : 'You cancelled'} this registration on ${formatDate(registration.cancelled_at)}.`}
+        >
           {isRegistrationOpen(event) ? (
             <Button title="Register again" variant="outline" onPress={() => router.push(`/event/${event.id}/register`)} />
           ) : null}
