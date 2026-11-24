@@ -81,6 +81,8 @@ Email and password stay in Supabase Auth (`auth.users`); `profiles` holds everyt
 | Two runners cannot take the last slot or the same bib | Registration functions lock the event row first |
 | Event status follows a fixed path (draft, published, closed or completed or cancelled) | Trigger `events_check_update` |
 | Only a draft event can be deleted | Trigger `events_check_delete` |
+| A runner can register for the same event at most 3 times (registering again after cancelling counts), so nobody can flood an event with bib numbers | Check inside `register_for_event` |
+| When the last result of a published event is removed, the results are hidden again, so runners never see an empty leaderboard | Trigger `results_unpublish_when_empty` |
 | Slot limit cannot go below the active registrations; the fee cannot change once runners registered; a category with registrations cannot be deleted | Trigger `event_categories_check_change` |
 | A registration's category must belong to the same event | Composite foreign key `(category_id, event_id)` |
 | Paid means a paid time and a paid amount exist; a reference only exists when paid | Check constraints on `registrations` |
@@ -93,11 +95,12 @@ All run with the database's rights and check `auth.uid()` themselves. Signed-out
 
 | Function | Who | What it does |
 | --- | --- | --- |
-| `register_for_event` | runner | Checks event open, deadline, complete profile, duplicate, slots; assigns the bib; sets the payment due date |
+| `register_for_event` | runner | Checks event open, deadline, complete profile, duplicate, the 3-registration limit, slots; assigns the bib; sets the payment due date |
 | `update_registration` | runner | Changes category or shirt size before the deadline; payment status follows the new category's fee |
 | `cancel_registration` | runner | Marks the registration cancelled and frees the slot |
 | `set_payment_status` | event organizer | Marks paid (the category fee is saved as the amount received, with an optional receipt reference) or unpaid; a repeat is refused so the first record is kept |
 | `release_unpaid_registration`, `release_overdue_registrations` | event organizer | Cancel unpaid registrations past their due date before the race |
+| `organizer_cancel_registration` | event organizer | Removes one registration before the race (a duplicate, a fake sign-up, a no-show); refused once the kit is claimed; the slot is freed and the runner sees that the organizer cancelled it |
 | `scan_ticket` | event organizer | Kit claim or race-day check-in; refuses unpaid, cancelled, repeated, or foreign tickets |
 | `save_result`, `publish_results` | event organizer | Save or correct a result by bib; show or hide the leaderboard |
 | `list_accounts` | organizer | Accounts with registrations in the caller's own events; an email is shown only for the caller's own participants |

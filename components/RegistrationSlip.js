@@ -9,7 +9,7 @@ import {
   formatMoney,
   slipReference,
 } from '../lib/format';
-import { cancelledByOrganizer, isPaymentOverdue, registrationBadges } from '../lib/status';
+import { cancelledByOrganizer, isPaymentOverdue, registrationBadges, wasReleasedForPayment } from '../lib/status';
 import { colors, radius, shadow, spacing, type } from '../lib/theme';
 import Badge from './Badge';
 
@@ -39,9 +39,11 @@ function paymentText(registration, category, eventCancelled) {
     return { amountLabel: 'Registration fee', note: 'The organizer cancelled this event.', rows: [] };
   }
   if (registration.status === 'cancelled') {
-    const note = cancelledByOrganizer(registration)
+    const note = wasReleasedForPayment(registration)
       ? `The organizer released this slot on ${formatDate(registration.cancelled_at)} because the payment was not received by ${formatDateTime(registration.payment_due_at)}. You can register again while slots and registration are open.`
-      : 'You cancelled this registration. Nothing to pay.';
+      : cancelledByOrganizer(registration)
+        ? `The organizer removed this registration on ${formatDate(registration.cancelled_at)}. Contact the organizer if you have questions.`
+        : 'You cancelled this registration. Nothing to pay.';
     return { amountLabel: 'Registration fee', note, rows: [] };
   }
   switch (registration.payment_status) {

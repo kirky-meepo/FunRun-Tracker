@@ -1,6 +1,7 @@
 // Database tests (npm run test:db): TC-01 to TC-05, TC-08 to TC-17, and extra
-// cases for editing, payments, releasing unpaid slots, the account list,
-// account deletion, text limits, and the phone rules.
+// cases for editing, payments, releasing unpaid slots, removing a runner, the
+// registration limit, the account list, account deletion, text limits, the
+// event status path, the fee lock, results, and the phone rules.
 // They run against the Supabase project with the publishable key as the test
 // accounts, so RLS, grants, triggers, and functions are all exercised.
 // Requires npm run accounts and supabase/06_seed.sql. Test events are named
@@ -794,4 +795,155 @@ test('Extra (profile): the phone and emergency contact rules are enforced by the
   );
   // One mobile number belongs to one account.
   expectError(await update({ contact_number: one.contact_number }), /profiles_unique_contact_number/);
+});
+
+test('Extra (event status): an event follows its status path and needs a category to be published', async () => {
+  const draft = await createEvent(organizer1, { name: 'Status path', categories: [{ name: '5K' }], publish: false });
+  const setStatus = (eventId, status) =>
+    organizer1.client.from('events').update({ status }).eq('id', eventId).select().single();
+
+  expectError(await setStatus(draft.event.id, 'closed'), /cannot change from draft to closed/);
+  expectOk(await setStatus(draft.event.id, 'published'));
+  expectOk(await setStatus(draft.event.id, 'completed'));
+  // completed is final.
+  expectError(await setStatus(draft.event.id, 'published'), /cannot change from completed to published/);
+
+  // An event without a category cannot be published.
+  const empty = expectOk(
+    await organizer1.client
+      .from('events')
+      .insert({
+        name: `[TEST] No category ${new Date().toISOString()}`,
+        start_at: new Date(Date.now() + 30 * DAY).toISOString(),
+        registration_deadline: new Date(Date.now() + 20 * DAY).toISOString(),
+        venue_name: 'Test Park',
+        latitude: 14.5826,
+        longitude: 120.9787,
+      })
+      .select()
+      .single()
+  );
+  createdEvents.push({ id: empty.id, organizer: organizer1 });
+  expectError(await setStatus(empty.id, 'published'), /at least one race category/);
+});
+
+test('Extra (category fee): the fee is locked once runners registered, but free to change before', async () => {
+  const { categories } = await createEvent(organizer1, {
+    name: 'Fee lock',
+    categories: [
+      { name: '5K', fee: 300 },
+      { name: '10K', distanceKm: 10, fee: 600 },
+    ],
+  });
+  expectOk(await register(runner1, categories['5K'].id));
+
+  const setFee = (categoryId, fee) =>
+    organizer1.client.from('event_categories').update({ fee }).eq('id', categoryId).select().single();
+  expectError(await setFee(categories['5K'].id, 400), /fee cannot be changed/);
+  expectOk(await setFee(categories['10K'].id, 700));
+});
+
+test('Extra (results): saving a result checks the event, the bib, and the time', async () => {
+  const { event, categories } = await createEvent(organizer1, { name: 'Result checks', categories: [{ name: '5K' }] });
+  const finished = expectOk(await register(runner1, categories['5K'].id));
+  const cancelled = expectOk(await register(runner2, categories['5K'].id));
+  expectOk(await cancel(runner2, cancelled.id));
+
+  // The event must be closed or completed first.
+  expectError(await saveResult(organizer1, event.id, finished.bib_number, 'finished', '00:25:00'), /Close the event/);
+  await setEventStatus(organizer1, event.id, 'closed');
+
+  expectError(await saveResult(organizer1, event.id, finished.bib_number, 'finished'), /valid finish time/);
+  expectError(await saveResult(organizer1, event.id, finished.bib_number, 'finished', '24:00:00'), /valid finish time/);
+  expectError(await saveResult(organizer1, event.id, 999, 'did_not_finish'), /No runner has bib number 999/);
+  expectError(await saveResult(organizer1, event.id, cancelled.bib_number, 'did_not_finish'), /cancelled registration/);
+  expectError(await saveResult(organizer2, event.id, finished.bib_number, 'did_not_finish'), /Event not found/);
+
+  // Nothing to publish yet.
+  expectError(await organizer1.client.rpc('publish_results', { p_event_id: event.id }), /Encode at least one result/);
+  expectOk(await saveResult(organizer1, event.id, finished.bib_number, 'finished', '00:25:00'));
+  expectOk(await organizer1.client.rpc('publish_results', { p_event_id: event.id }));
+});
+
+test('Extra (kit and check-in): check-in works once, and a claimed kit locks the registration', async () => {
+  const { categories } = await createEvent(organizer1, {
+    name: 'Kit lock',
+    categories: [{ name: '5K' }, { name: '10K', distanceKm: 10 }],
+  });
+  const registration = expectOk(await register(runner1, categories['5K'].id));
+  const checkIn = () =>
+    organizer1.client.rpc('scan_ticket', { p_ticket_token: registration.ticket_token, p_mode: 'check_in' });
+
+  expectError(
+    await organizer1.client.rpc('scan_ticket', { p_ticket_token: registration.ticket_token, p_mode: 'nonsense' }),
+    /Unknown scan mode/
+  );
+  expectOk(await checkIn());
+  expectError(await checkIn(), /already checked in/);
+
+  expectOk(await scan(organizer1, registration.ticket_token));
+  expectError(await updateRegistration(runner1, registration.id, categories['10K'].id, 'L'), /already claimed/);
+  expectError(await cancel(runner1, registration.id), /already claimed/);
+});
+
+test('Extra (organizer removes a runner): only the event organizer, before the race, before the kit', async () => {
+  const { event, categories } = await createEvent(organizer1, {
+    name: 'Remove runner',
+    categories: [{ name: '5K', slots: 5 }],
+  });
+  const categoryId = categories['5K'].id;
+  const removable = expectOk(await register(runner1, categoryId));
+  const claimed = expectOk(await register(runner2, categoryId));
+  expectOk(await scan(organizer1, claimed.ticket_token));
+  assert.equal(await slotsLeft(runner3, categoryId), 3);
+
+  const remove = (user, registrationId) =>
+    user.client.rpc('organizer_cancel_registration', { p_registration_id: registrationId });
+  expectError(await remove(runner1, removable.id), /Registration not found/);
+  expectError(await remove(organizer2, removable.id), /Registration not found/);
+  expectError(await remove(organizer1, claimed.id), /kit was already claimed/);
+
+  const removed = expectOk(await remove(organizer1, removable.id));
+  assert.equal(removed.status, 'cancelled');
+  assert.equal(removed.cancelled_by, organizer1.id);
+  assert.equal(await slotsLeft(runner3, categoryId), 4);
+  expectError(await remove(organizer1, removable.id), /already cancelled/);
+
+  // After the race nothing can be removed any more.
+  await setEventStatus(organizer1, event.id, 'completed');
+  expectError(await remove(organizer1, claimed.id), /before the race/);
+});
+
+test('Extra (registration limit): a runner can register for the same event 3 times at most', async () => {
+  const { categories } = await createEvent(organizer1, { name: 'Registration limit', categories: [{ name: '5K' }] });
+  const categoryId = categories['5K'].id;
+
+  for (let round = 0; round < 3; round += 1) {
+    const registration = expectOk(await register(runner1, categoryId));
+    expectOk(await cancel(runner1, registration.id));
+  }
+  expectError(await register(runner1, categoryId), /already registered for this event 3 times/);
+  // Another runner is not affected.
+  expectOk(await register(runner2, categoryId));
+});
+
+test('Extra (results hidden when empty): removing the last result hides the leaderboard again', async () => {
+  const { event, categories } = await createEvent(organizer1, { name: 'Empty leaderboard', categories: [{ name: '5K' }] });
+  const registration = expectOk(await register(runner1, categories['5K'].id));
+  await setEventStatus(organizer1, event.id, 'closed');
+  expectOk(await saveResult(organizer1, event.id, registration.bib_number, 'finished', '00:30:00'));
+  expectOk(await organizer1.client.rpc('publish_results', { p_event_id: event.id }));
+
+  const published = expectOk(await organizer1.client.from('events').select('results_published').eq('id', event.id).single());
+  assert.equal(published.results_published, true);
+
+  const result = expectOk(
+    await organizer1.client.from('results').select('id').eq('registration_id', registration.id).single()
+  );
+  expectOk(await organizer1.client.from('results').delete().eq('id', result.id));
+
+  const hidden = expectOk(await organizer1.client.from('events').select('results_published').eq('id', event.id).single());
+  assert.equal(hidden.results_published, false, 'the last result is gone, so the results are hidden again');
+  const leaderboard = expectOk(await runner1.client.from('leaderboard').select('*').eq('event_id', event.id));
+  assert.equal(leaderboard.length, 0);
 });

@@ -28,7 +28,7 @@ The **Events** tab lists open fun runs, soonest first. Open one to see the date,
 
 ### Edit or cancel
 
-Open **My runs**, then your registration. Until the registration deadline, and before you claim your kit, you can **Edit registration** (change category or shirt size; your bib stays the same) or cancel it. After cancelling, you can register again while registration is open.
+Open **My runs**, then your registration. Until the registration deadline, and before you claim your kit, you can **Edit registration** (change category or shirt size; your bib stays the same) or cancel it. After cancelling, you can register again while registration is open, up to 3 registrations for the same event.
 
 ### Race day
 
@@ -64,6 +64,7 @@ On the event page choose **View participants and payments**.
 - Search by name, bib number, or slip number (`FR-…`), and filter by payment.
 - Open a participant to see their contacts (with **Call** buttons), mark them **paid** (with an optional receipt or GCash reference), or undo a mistaken payment.
 - **Release slots** cancels unpaid registrations whose payment is past due, so other runners can register.
+- **Remove from event** (at the bottom of a participant page) cancels one registration before the race, for example a duplicate or a fake sign-up. It is not possible once the kit is claimed. If the runner had paid, the payment record stays and you settle any refund yourself.
 
 ### Claim kits and check in
 

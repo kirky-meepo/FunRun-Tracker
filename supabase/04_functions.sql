@@ -30,6 +30,7 @@ declare
   v_profile public.profiles;
   v_active integer;
   v_bib integer;
+  v_previous integer;
   v_registration public.registrations;
 begin
   if v_user_id is null then
@@ -75,6 +76,16 @@ begin
   select count(*) into v_active
   from public.registrations
   where category_id = v_category.id and status = 'registered';
+
+  -- A runner may register again after cancelling, but not without limit: every
+  -- registration takes a new bib number and a row that is kept.
+  select count(*) into v_previous
+  from public.registrations
+  where user_id = v_user_id and event_id = v_event.id;
+
+  if v_previous >= 3 then
+    raise exception 'You have already registered for this event 3 times. Please contact the organizer.';
+  end if;
 
   if v_active >= v_category.slot_limit then
     raise exception 'This category is full.';
@@ -456,6 +467,59 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
+-- organizer_cancel_registration: the organizer removes ONE registration from
+-- their own event before the race (a duplicate, a fake sign-up, a no-show).
+-- The slot goes back to other runners and the runner sees that the organizer
+-- cancelled it. A paid registration keeps its payment record; any refund is
+-- settled outside the app. Not possible once the kit is claimed.
+-- ---------------------------------------------------------------------------
+create or replace function public.organizer_cancel_registration(p_registration_id uuid)
+returns public.registrations
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_registration public.registrations;
+  v_event public.events;
+begin
+  if auth.uid() is null then
+    raise exception 'Please log in first.';
+  end if;
+
+  select * into v_registration from public.registrations where id = p_registration_id;
+  if not found or not public.owns_event(v_registration.event_id) then
+    raise exception 'Registration not found.';
+  end if;
+
+  -- Lock the event, then the registration (same order as the other functions).
+  select * into v_event from public.events where id = v_registration.event_id for update;
+  select * into v_registration from public.registrations where id = p_registration_id for update;
+
+  if v_event.status not in ('published', 'closed') then
+    raise exception 'Registrations can only be removed before the race.';
+  end if;
+
+  if v_registration.status <> 'registered' then
+    raise exception 'This registration was already cancelled.';
+  end if;
+
+  if v_registration.kit_claimed_at is not null then
+    raise exception 'The race kit was already claimed, so this registration can no longer be removed.';
+  end if;
+
+  update public.registrations
+  set status = 'cancelled',
+      cancelled_at = now(),
+      cancelled_by = auth.uid()
+  where id = p_registration_id
+  returning * into v_registration;
+
+  return v_registration;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
 -- scan_ticket: the organizer scans a QR ticket (the token inside the QR code).
 --   p_mode 'kit_claim' (default) records the kit as claimed.
 --   p_mode 'check_in' records race-day check-in (Could-have, FR-19).
@@ -807,6 +871,7 @@ revoke execute on function
   public.set_payment_status(uuid, text, text),
   public.release_unpaid_registration(uuid),
   public.release_overdue_registrations(uuid),
+  public.organizer_cancel_registration(uuid),
   public.scan_ticket(uuid, text),
   public.save_result(uuid, integer, text, interval),
   public.publish_results(uuid, boolean),
@@ -821,6 +886,7 @@ grant execute on function
   public.set_payment_status(uuid, text, text),
   public.release_unpaid_registration(uuid),
   public.release_overdue_registrations(uuid),
+  public.organizer_cancel_registration(uuid),
   public.scan_ticket(uuid, text),
   public.save_result(uuid, integer, text, interval),
   public.publish_results(uuid, boolean),

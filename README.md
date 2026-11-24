@@ -21,7 +21,7 @@ One JavaScript codebase runs as a website and as an Android app (Expo Go).
 - Overview: totals, items that need attention, upcoming races, latest registrations
 - Create, edit, publish, close, reopen, finish, or cancel events; delete drafts
 - Race categories with slot limits, fees, and routes drawn along the roads
-- Participant list with search (name, bib, slip number), payment recording (OR/GCash reference), and release of overdue unpaid slots
+- Participant list with search (name, bib, slip number), payment recording (OR/GCash reference), release of overdue unpaid slots, and removal of a registration before the race
 - Scan: kit claiming and race-day check-in by QR (phone camera) or by name/bib lookup
 - Results: enter finish times, DNF, or DNS by bib, correct them, publish or hide the leaderboard
 - Accounts: every signed-up account and its registrations in the organizer's events (emails only for the organizer's own participants)

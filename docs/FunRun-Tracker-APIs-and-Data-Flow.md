@@ -310,7 +310,7 @@ The same response is shown whether or not the email has an account, so the featu
 | View | `category_slots` | Slots left per category (no runner details) |
 | View | `leaderboard` | Ranked published results (no contact details) |
 | Function | `register_for_event`, `update_registration`, `cancel_registration` | Runner registration changes |
-| Function | `set_payment_status`, `release_unpaid_registration`, `release_overdue_registrations` | Payments and releasing unpaid slots |
+| Function | `set_payment_status`, `release_unpaid_registration`, `release_overdue_registrations`, `organizer_cancel_registration` | Payments, releasing unpaid slots, removing a registration before the race |
 | Function | `scan_ticket` | Kit claim and check-in |
 | Function | `save_result`, `publish_results` | Results |
 | Function | `list_accounts` | Accounts tab |

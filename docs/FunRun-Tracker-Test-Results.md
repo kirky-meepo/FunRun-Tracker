@@ -47,6 +47,23 @@ Run on 2026-11-24 against the live Supabase project, with the app built from the
 | Names and texts over the length limits are rejected, and texts exactly at the limits are accepted | Pass |
 | Phone numbers must be Philippine mobiles; the emergency contact needs a different number and name; one mobile number per account | Pass |
 
+## Checks after the audit fixes (2026-11-24)
+
+The database suite now has 30 tests. Eight were added after the run above: removing a runner as the organizer, the 3-registration limit, the empty-leaderboard rule, the event status path, the fee lock, result checks, check-in and the kit lock, and the paid-amount cases. Their rules were checked as 27 steps of a transaction that was rolled back afterwards, so no data was left behind. All 27 gave the expected result:
+
+| Rule | Result |
+| --- | --- |
+| A fourth registration for the same event by the same runner is refused; another runner is not affected | Pass |
+| Only the event's organizer can remove a registration; it frees the slot and records who removed it; a second removal, a removal after the kit claim, and a removal after the race are refused | Pass |
+| Check-in works once; an unknown scan mode is refused; editing or cancelling after the kit claim is refused | Pass |
+| The fee of a category with runners cannot change; an empty category's fee can | Pass |
+| Status path: a draft cannot jump to closed, an event without a category cannot be published, a completed event cannot go back | Pass |
+| Results: refused while the event is open, with no time, at 24:00:00, for a bib that does not exist, and for another organizer's event; publishing with no results is refused | Pass |
+
+Not run yet: the trigger that hides the results again when the last result is removed (it is installed and enabled), and the new tests in the JS suite itself, because both need the temporary test accounts in the live database.
+
+The live website (https://funruntracker.expo.app) was also checked after the new deploy, without logging in: it serves the new build (the files match byte for byte), the login, sign-up, and forgot-password pages load at a phone width of 375 px with no sideways scrolling and no console errors, the sign-up name field stops at 100 characters, and every table, view, and function answers a signed-out request with "denied".
+
 ## Browser check (web app, 2026-11-24)
 
 | Step | Result |

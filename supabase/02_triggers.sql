@@ -177,7 +177,38 @@ create or replace trigger event_categories_check_change
   for each row execute function public.check_category_change();
 
 -- ---------------------------------------------------------------------------
--- 6. These functions only run as triggers, so nobody needs to call them
+-- 6. When the last result of a published event is removed, the results are
+--    hidden again, so runners never see an empty leaderboard. Cancelled
+--    events are skipped because they cannot be edited.
+-- ---------------------------------------------------------------------------
+create or replace function public.results_unpublish_when_empty()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.events e
+  set results_published = false
+  where e.id = (select r.event_id from public.registrations r where r.id = old.registration_id)
+    and e.results_published
+    and e.status <> 'cancelled'
+    and not exists (
+      select 1
+      from public.results x
+      join public.registrations g on g.id = x.registration_id
+      where g.event_id = e.id
+    );
+  return old;
+end;
+$$;
+
+create or replace trigger results_unpublish_when_empty
+  after delete on public.results
+  for each row execute function public.results_unpublish_when_empty();
+
+-- ---------------------------------------------------------------------------
+-- 7. These functions only run as triggers, so nobody needs to call them
 --    directly. Supabase lets every API role call new functions by default;
 --    take that away. Triggers still fire: Postgres checks this permission
 --    only when the trigger is created, not each time it runs.
@@ -187,5 +218,6 @@ revoke execute on function
   public.prevent_role_change(),
   public.check_event_update(),
   public.check_event_delete(),
-  public.check_category_change()
+  public.check_category_change(),
+  public.results_unpublish_when_empty()
 from public, anon, authenticated;

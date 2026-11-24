@@ -23,7 +23,12 @@ import {
   formatMoney,
   slipReference,
 } from '../../../../../lib/format';
-import { fetchParticipant, releaseUnpaidRegistration, setPaymentStatus } from '../../../../../lib/participants';
+import {
+  fetchParticipant,
+  organizerCancelRegistration,
+  releaseUnpaidRegistration,
+  setPaymentStatus,
+} from '../../../../../lib/participants';
 import { displayPhone } from '../../../../../lib/phone';
 import { cancelledByOrganizer, isPaymentOverdue, registrationBadges } from '../../../../../lib/status';
 import { colors, spacing, type } from '../../../../../lib/theme';
@@ -123,6 +128,23 @@ export default function ParticipantScreen() {
       },
       () => releaseUnpaidRegistration(participant.id),
       'Slot released.'
+    );
+
+  const removeRegistration = () =>
+    run(
+      'remove',
+      {
+        title: `Remove ${name} from this event?`,
+        message:
+          'The registration is cancelled and the slot goes back to other runners. They will see that the organizer cancelled it.' +
+          (participant.payment_status === 'paid'
+            ? ' The payment record stays; settle any refund with the runner yourself.'
+            : ''),
+        confirmLabel: 'Remove runner',
+        destructive: true,
+      },
+      () => organizerCancelRegistration(participant.id),
+      'The registration was removed and the slot is free again.'
     );
 
   return (
@@ -242,6 +264,23 @@ export default function ParticipantScreen() {
           </>
         ) : null}
       </Card>
+
+      {active && beforeRace && !participant.kit_claimed_at ? (
+        <Card title="Remove from event">
+          <Text style={styles.body}>
+            Use this for a duplicate, a fake sign-up, or a runner who will not take part. Once the kit is
+            claimed, a registration can no longer be removed.
+          </Text>
+          <Button
+            title="Remove from event"
+            icon={Ban}
+            variant="danger"
+            onPress={removeRegistration}
+            loading={busy === 'remove'}
+            disabled={busy !== null}
+          />
+        </Card>
+      ) : null}
     </Screen>
   );
 }

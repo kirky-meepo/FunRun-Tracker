@@ -27,6 +27,7 @@ drop function if exists public.prevent_role_change();
 drop function if exists public.check_event_update();
 drop function if exists public.check_event_delete();
 drop function if exists public.check_category_change();
+drop function if exists public.results_unpublish_when_empty();
 
 drop function if exists public.is_organizer();
 drop function if exists public.owns_event(uuid);
@@ -40,6 +41,7 @@ drop function if exists public.set_payment_status(uuid, text);
 drop function if exists public.set_payment_status(uuid, text, text);
 drop function if exists public.release_unpaid_registration(uuid);
 drop function if exists public.release_overdue_registrations(uuid);
+drop function if exists public.organizer_cancel_registration(uuid);
 drop function if exists public.scan_ticket(uuid, text);
 drop function if exists public.save_result(uuid, integer, text, interval);
 drop function if exists public.publish_results(uuid, boolean);
