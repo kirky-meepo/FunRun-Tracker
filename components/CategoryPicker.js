@@ -1,42 +1,55 @@
 // Category picker (registration): one card per category with distance, fee,
 // and slots left. Full categories explain why they cannot be picked.
-// categories: rows from the category_slots view.
+// categories: rows from the category_slots view. lockedIds: categories that
+// cannot be picked (a paid runner's different-fee categories).
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatDistance, formatMoney, plural } from '../lib/format';
 import { colors, radius, spacing, type } from '../lib/theme';
 import Badge from './Badge';
 
-export default function CategoryPicker({ categories, value, onChange, onFullPress, currentCategoryId }) {
+export default function CategoryPicker({
+  categories,
+  value,
+  onChange,
+  onFullPress,
+  currentCategoryId,
+  lockedIds = [],
+}) {
   return (
     <View style={styles.list} accessibilityRole="radiogroup">
       {categories.map((category) => {
         const selected = category.category_id === value;
         // When editing, the runner's own current category always counts as available.
         const full = category.slots_left <= 0 && category.category_id !== currentCategoryId;
+        const locked = lockedIds.includes(category.category_id);
+        const blocked = full || locked;
 
         return (
           <Pressable
             key={category.category_id}
-            onPress={() => (full ? onFullPress?.(category) : onChange(category.category_id))}
+            onPress={() => {
+              if (full) onFullPress?.(category);
+              else if (!locked) onChange(category.category_id);
+            }}
             accessibilityRole="radio"
-            accessibilityState={{ checked: selected, disabled: full }}
+            accessibilityState={{ checked: selected, disabled: blocked }}
             accessibilityLabel={`${category.name}, ${formatDistance(category.distance_km)}, ${formatMoney(category.fee)}`}
             style={({ pressed }) => [
               styles.card,
               selected && styles.cardSelected,
-              full && styles.cardFull,
-              pressed && !selected && !full && styles.cardPressed,
+              blocked && styles.cardFull,
+              pressed && !selected && !blocked && styles.cardPressed,
             ]}
           >
             <View style={[styles.radio, selected && styles.radioSelected]}>
               {selected ? <View style={styles.radioDot} /> : null}
             </View>
             <View style={styles.text}>
-              <Text style={[styles.name, full && styles.muted]}>
+              <Text style={[styles.name, blocked && styles.muted]}>
                 {category.name} · {formatDistance(category.distance_km)}
               </Text>
               <Text style={styles.meta}>
-                {full ? 'No slots left' : `${plural(category.slots_left, 'slot')} left`}
+                {full ? 'No slots left' : locked ? 'Different fee' : `${plural(category.slots_left, 'slot')} left`}
               </Text>
             </View>
             {full ? (

@@ -12,6 +12,7 @@ import CircleXIcon from 'lucide-react-native/icons/circle-x';
 import ClockIcon from 'lucide-react-native/icons/clock';
 import CloudOffIcon from 'lucide-react-native/icons/cloud-off';
 import CompassIcon from 'lucide-react-native/icons/compass';
+import DownloadIcon from 'lucide-react-native/icons/download';
 import EyeIcon from 'lucide-react-native/icons/eye';
 import EyeOffIcon from 'lucide-react-native/icons/eye-off';
 import FlagIcon from 'lucide-react-native/icons/flag';
@@ -61,6 +62,9 @@ import CloudSnowIcon from 'lucide-react-native/icons/cloud-snow';
 import CloudSunIcon from 'lucide-react-native/icons/cloud-sun';
 import DropletsIcon from 'lucide-react-native/icons/droplets';
 import SunIcon from 'lucide-react-native/icons/sun';
+// Raffle prizes.
+import DicesIcon from 'lucide-react-native/icons/dices';
+import GiftIcon from 'lucide-react-native/icons/gift';
 import { colors, sizes } from '../lib/theme';
 
 // Applies the default size, color, and stroke; props can override them.
@@ -82,6 +86,7 @@ export const CircleX = line(CircleXIcon);
 export const Clock = line(ClockIcon);
 export const CloudOff = line(CloudOffIcon);
 export const Compass = line(CompassIcon);
+export const Download = line(DownloadIcon);
 export const Eye = line(EyeIcon);
 export const EyeOff = line(EyeOffIcon);
 export const Flag = line(FlagIcon);
@@ -129,3 +134,5 @@ export const CloudSnow = line(CloudSnowIcon);
 export const CloudSun = line(CloudSunIcon);
 export const Droplets = line(DropletsIcon);
 export const Sun = line(SunIcon);
+export const Dices = line(DicesIcon);
+export const Gift = line(GiftIcon);

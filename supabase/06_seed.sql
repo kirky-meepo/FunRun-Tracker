@@ -11,6 +11,7 @@
 --   3. Marikina River Fun Run   completed two weeks ago, results published:
 --                               5K with two tied times, 10K with one DNF
 --   4. Bonifacio Day Run        draft, to show publishing and deleting a draft
+--   5. Raffle prizes            the first two events get 9 sample prizes each
 -- Dates are relative to when this file runs (Philippine time).
 
 do $$
@@ -218,5 +219,48 @@ begin
   values (v_event, '5K', 5, 60, 500);
 
   raise notice 'Demo events added.';
+end
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 5. Raffle prizes for the two open demo events. A separate block, because the
+--    block above stops early when the events already exist. Checked by event
+--    and prize name, so running this file again adds nothing. The prize rules
+--    check that the caller organizes the event, so each insert acts as that
+--    event's organizer (the SQL editor has no signed-in user).
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  v_event record;
+begin
+  for v_event in
+    select id, organizer_id from public.events
+    where name in ('Rizal Park Sunrise Run', 'Quezon City Night Run')
+  loop
+    -- Prizes are optional: a failure here must not undo the rest of the seed.
+    begin
+      perform set_config('request.jwt.claim.sub', v_event.organizer_id::text, true);
+
+      insert into public.event_prizes (event_id, name, sponsor)
+      select v_event.id, p.name, p.sponsor
+      from (
+        values
+          ('Motorcycle (grand prize)', 'Sample motor shop', 1),
+          ('Smartphone', 'Sample mobile store', 1),
+          ('Home appliance', 'Sample appliance store', 1),
+          ('Vacation package', 'Sample travel agency', 1),
+          ('Sponsor gift pack', 'Sample sponsors', 5)
+      ) as p (name, sponsor, quantity)
+      cross join lateral generate_series(1, p.quantity)
+      where not exists (
+        select 1 from public.event_prizes x
+        where x.event_id = v_event.id and x.name = p.name
+      );
+    exception when others then
+      raise notice 'Sample prizes were not added: %', sqlerrm;
+    end;
+  end loop;
+
+  perform set_config('request.jwt.claim.sub', '', true);
 end
 $$;

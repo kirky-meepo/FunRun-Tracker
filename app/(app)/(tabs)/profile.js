@@ -10,6 +10,7 @@ import Card from '../../../components/Card';
 import FadeIn from '../../../components/FadeIn';
 import Notice from '../../../components/Notice';
 import PageHeader from '../../../components/PageHeader';
+import { initials } from '../../../components/ParticipantRow';
 import PhoneField from '../../../components/PhoneField';
 import Screen from '../../../components/Screen';
 import SettingsRow from '../../../components/SettingsRow';
@@ -25,14 +26,6 @@ import { isProfileComplete, LIMITS, validateContactDetails } from '../../../lib/
 function clean(value) {
   const trimmed = value.trim();
   return trimmed === '' ? null : trimmed;
-}
-
-function initials(name) {
-  const parts = (name || '').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  const first = parts[0][0];
-  const last = parts.length > 1 ? parts[parts.length - 1][0] : '';
-  return (first + last).toUpperCase();
 }
 
 export default function ProfileScreen() {
@@ -70,7 +63,11 @@ export default function ProfileScreen() {
       ? fullName.trim() === ''
         ? { fullName: 'Enter your full name.' }
         : {}
-      : validateContactDetails({ fullName, contactDigits, emergencyName, emergencyDigits });
+      : // A registered runner's contact details cannot be cleared; the organizer relies on them.
+        validateContactDetails(
+          { fullName, contactDigits, emergencyName, emergencyDigits },
+          { requireAll: isProfileComplete(profile) }
+        );
     setErrors(found);
     return Object.keys(found).length === 0;
   }

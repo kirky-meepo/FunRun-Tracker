@@ -15,6 +15,7 @@
 --
 -- This file can be run again after a change: it replaces the views.
 
+drop view if exists public.prize_board;
 drop view if exists public.leaderboard;
 drop view if exists public.category_slots;
 
@@ -149,11 +150,77 @@ select
 from private.leaderboard();
 
 -- ---------------------------------------------------------------------------
+-- prize_board: raffle prizes (the event_prizes table itself is organizer-only).
+--   - everyone who can see the event sees the prize list ("what you can win")
+--   - the winner's bib and name appear only once the prize is drawn; the
+--     winning registration id is shown to the event's organizer only
+--   - is_mine tells a runner that they are the winner
+--   - drafts are visible only to their own organizer, same as the events table
+-- ---------------------------------------------------------------------------
+create or replace function private.prize_board()
+returns table (
+  prize_id uuid,
+  event_id uuid,
+  name text,
+  sponsor text,
+  winner_bib integer,
+  winner_name text,
+  claimed_at timestamptz,
+  redraw_count integer,
+  is_mine boolean,
+  winner_registration_id uuid,
+  created_at timestamptz
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select
+    p.id,
+    p.event_id,
+    p.name,
+    p.sponsor,
+    r.bib_number,
+    pr.full_name,
+    p.claimed_at,
+    cardinality(p.skipped_registration_ids),
+    coalesce(r.user_id = auth.uid(), false),
+    case when e.organizer_id = auth.uid() then r.id end,
+    p.created_at
+  from public.event_prizes p
+  join public.events e on e.id = p.event_id
+  left join public.registrations r on r.id = p.winner_registration_id
+  left join public.profiles pr on pr.id = r.user_id
+  where e.status <> 'draft' or e.organizer_id = auth.uid();
+$$;
+
+create view public.prize_board
+with (security_invoker = true)
+as
+select
+  prize_id,
+  event_id,
+  name,
+  sponsor,
+  winner_bib,
+  winner_name,
+  claimed_at,
+  redraw_count,
+  is_mine,
+  winner_registration_id,
+  created_at
+from private.prize_board();
+
+-- ---------------------------------------------------------------------------
 -- Signed-in users may read the views (and run the functions behind them);
 -- nobody may write through them. Not-signed-in users (anon) get nothing.
 -- ---------------------------------------------------------------------------
-revoke execute on function private.category_slots(), private.leaderboard() from public, anon;
-grant execute on function private.category_slots(), private.leaderboard() to authenticated;
+revoke execute on function private.category_slots(), private.leaderboard(), private.prize_board()
+  from public, anon;
+grant execute on function private.category_slots(), private.leaderboard(), private.prize_board()
+  to authenticated;
 
-revoke all on public.category_slots, public.leaderboard from public, anon, authenticated;
-grant select on public.category_slots, public.leaderboard to authenticated;
+revoke all on public.category_slots, public.leaderboard, public.prize_board
+  from public, anon, authenticated;
+grant select on public.category_slots, public.leaderboard, public.prize_board to authenticated;

@@ -8,6 +8,7 @@ begin;
 -- for this cleanup only. If anything below fails, the whole cleanup is undone,
 -- including this line, so the check is never left switched off.
 alter table public.events disable trigger events_check_delete;
+alter table public.event_prizes disable trigger event_prizes_check_change;
 
 -- Registrations first (their results are deleted with them), because an event
 -- with registrations cannot be deleted.
@@ -27,5 +28,6 @@ where organizer_id in (
 );
 
 alter table public.events enable trigger events_check_delete;
+alter table public.event_prizes enable trigger event_prizes_check_change;
 
 commit;

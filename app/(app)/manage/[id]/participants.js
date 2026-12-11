@@ -6,7 +6,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import Button from '../../../../components/Button';
 import Card from '../../../../components/Card';
 import Chip from '../../../../components/Chip';
-import { Ban, Search, Users } from '../../../../components/icons';
+import { Ban, Download, Search, Users } from '../../../../components/icons';
 import Notice from '../../../../components/Notice';
 import ParticipantRow from '../../../../components/ParticipantRow';
 import Screen from '../../../../components/Screen';
@@ -15,6 +15,7 @@ import TextField from '../../../../components/TextField';
 import { confirmAction } from '../../../../lib/confirm';
 import { friendlyError } from '../../../../lib/errors';
 import { fetchEvent } from '../../../../lib/events';
+import { csvFilename, participantsCsv, shareCsv } from '../../../../lib/exportCsv';
 import { formatBib, plural, slipReference } from '../../../../lib/format';
 import { fetchParticipants, releaseOverdueRegistrations } from '../../../../lib/participants';
 import { isPaymentOverdue } from '../../../../lib/status';
@@ -70,6 +71,7 @@ export default function ParticipantsScreen() {
   const { event, participants } = data;
   const activeFilter = FILTERS.find((item) => item.value === filter);
   const shown = participants.filter((p) => activeFilter.test(p) && matchesSearch(p, query));
+  const registeredCount = participants.filter((p) => p.status === 'registered').length;
   const overdue = participants.filter(isPaymentOverdue);
   const canRelease = (event.status === 'published' || event.status === 'closed') && overdue.length > 0;
 
@@ -94,13 +96,20 @@ export default function ParticipantsScreen() {
     reload();
   }
 
+  async function handleExport() {
+    setMessage(null);
+    try {
+      await shareCsv(csvFilename(event.name), participantsCsv(participants));
+    } catch {
+      setMessage({ type: 'error', text: 'The list could not be exported. Please try again.' });
+    }
+  }
+
   return (
     <Screen width="wide" onRefresh={refresh} refreshing={refreshing}>
       <View>
         <Text style={styles.title}>{event.name}</Text>
-        <Text style={styles.subtitle}>
-          {plural(participants.filter((p) => p.status === 'registered').length, 'runner')} registered
-        </Text>
+        <Text style={styles.subtitle}>{plural(registeredCount, 'runner')} registered</Text>
       </View>
 
       {message ? <Notice type={message.type} message={message.text} /> : null}
@@ -119,6 +128,17 @@ export default function ParticipantsScreen() {
           />
         </Notice>
       ) : null}
+
+      <View style={styles.exportBlock}>
+        <Button
+          title="Export list (CSV)"
+          icon={Download}
+          variant="outline"
+          onPress={handleExport}
+          disabled={registeredCount === 0}
+        />
+        <Text style={styles.exportNote}>The file has personal data. Delete it after race day.</Text>
+      </View>
 
       <Card>
         <TextField
@@ -175,6 +195,13 @@ const styles = StyleSheet.create({
     ...type.caption,
     color: colors.textSecondary,
     marginTop: 4,
+  },
+  exportBlock: {
+    gap: spacing.sm,
+  },
+  exportNote: {
+    ...type.caption,
+    color: colors.textSecondary,
   },
   filters: {
     flexDirection: 'row',

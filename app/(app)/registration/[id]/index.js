@@ -2,8 +2,9 @@
 // allowed. ?welcome=1 adds the success header. Offline it shows the copy
 // saved on the device (lib/tickets.js).
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import Badge from '../../../../components/Badge';
 import Button from '../../../../components/Button';
 import FadeIn from '../../../../components/FadeIn';
 import { Ban, Compass, Pencil, Trophy } from '../../../../components/icons';
@@ -18,6 +19,7 @@ import { confirmAction } from '../../../../lib/confirm';
 import { friendlyError, isNetworkError } from '../../../../lib/errors';
 import { useFlash } from '../../../../lib/flash';
 import { formatBib, formatDate, formatDateTime, formatMoney } from '../../../../lib/format';
+import { fetchPrizes } from '../../../../lib/prizes';
 import { cancelRegistration, fetchRegistration } from '../../../../lib/registrations';
 import { canCancelRegistration, canEditRegistration, cancelledByOrganizer, isRegistrationOpen } from '../../../../lib/status';
 import { colors, spacing, type } from '../../../../lib/theme';
@@ -54,6 +56,20 @@ export default function RegistrationScreen() {
   const { data: registration, error, loading, refreshing, refresh, reload } = useLoader(load);
   const [message, setMessage] = useState(null);
   const [cancelling, setCancelling] = useState(false);
+  const [prizes, setPrizes] = useState([]);
+
+  // Raffle prizes load on their own, after every (re)load of the registration;
+  // when this request fails the page just shows no prize notice.
+  useEffect(() => {
+    if (!registration?.event?.id) return;
+    let stale = false;
+    fetchPrizes(registration.event.id).then(({ data, error: prizesError }) => {
+      if (!stale && !prizesError) setPrizes(data);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [registration]);
 
   if (loading) return <LoadingView />;
   if (!registration) return <ErrorView message={friendlyError(error)} onRetry={reload} />;
@@ -87,6 +103,7 @@ export default function RegistrationScreen() {
   }
 
   const notice = message || flash;
+  const wonPrize = registration.status === 'registered' ? prizes.find((prize) => prize.is_mine) : null;
 
   return (
     <Screen onRefresh={refresh} refreshing={refreshing}>
@@ -116,6 +133,15 @@ export default function RegistrationScreen() {
       ) : null}
 
       {notice ? <Notice type={notice.type} message={notice.text} /> : null}
+
+      {wonPrize ? (
+        <Notice
+          type="success"
+          message={`You won a raffle prize: ${wonPrize.name}.${wonPrize.claimed_at ? '' : ' Claim it from the organizer.'}`}
+        >
+          {wonPrize.claimed_at ? <Badge label="Claimed" tone="success" /> : null}
+        </Notice>
+      ) : null}
 
       {/* At the venue the ticket matters most; before paying, the slip does. */}
       {ticket && !needsPayment ? <FadeIn delay={showWelcome ? 350 : 0}>{ticket}</FadeIn> : null}

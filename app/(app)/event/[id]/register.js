@@ -7,6 +7,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import Button from '../../../../components/Button';
 import Card from '../../../../components/Card';
 import CategoryPicker from '../../../../components/CategoryPicker';
+import CheckRow from '../../../../components/CheckRow';
 import FadeIn from '../../../../components/FadeIn';
 import { Check, HeartPulse, User } from '../../../../components/icons';
 import Notice from '../../../../components/Notice';
@@ -37,6 +38,8 @@ export default function RegisterScreen() {
   const [shirtSize, setShirtSize] = useState(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  // Waiver and privacy consent; asked each time and not saved.
+  const [agreed, setAgreed] = useState(false);
 
   // Contact form, shown only if the profile was incomplete on load.
   const [needsDetails] = useState(() => !isProfileComplete(profile));
@@ -108,7 +111,7 @@ export default function RegisterScreen() {
             icon={Check}
             onPress={handleConfirm}
             loading={busy}
-            disabled={!open}
+            disabled={!open || !agreed}
           />
         </View>
       }
@@ -203,9 +206,14 @@ export default function RegisterScreen() {
           <Text style={styles.helper}>
             The organizer of this event will see your name, mobile number, and emergency contact,
             to manage the race and reach someone if you need help. Other runners see only your
-            name, bib number, and finish time on the results. This follows the Data Privacy Act of
-            2012 (RA 10173). By confirming, you agree to this.
+            name, bib number, and finish time on the results. Raffle winners are announced with
+            their name and bib number. This follows the Data Privacy Act of 2012 (RA 10173).
           </Text>
+          <CheckRow
+            label="I am fit to run and I take part at my own risk. I have read the privacy note above. If I am under 18, my parent or guardian agrees."
+            checked={agreed}
+            onChange={setAgreed}
+          />
         </Card>
       </FadeIn>
     </Screen>

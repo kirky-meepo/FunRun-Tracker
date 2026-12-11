@@ -141,6 +141,17 @@ revoke insert, update, delete on public.registrations from authenticated;
 -- results: read and delete (to clear a wrong entry). Saving goes through save_result().
 revoke insert, update on public.results from authenticated;
 
+-- event_prizes: only the event's organizer touches the table. The app may add
+-- prizes and rename them; winner_registration_id, skipped_registration_ids and
+-- claimed_at change only through draw_prize() and set_prize_claimed(), so the
+-- draw cannot be rigged with a direct request. Runners read prizes through the
+-- prize_board view (05_views.sql).
+revoke all on public.event_prizes from anon;
+revoke insert, update, truncate, references, trigger on public.event_prizes from authenticated;
+grant select, delete on public.event_prizes to authenticated;
+grant insert (event_id, name, sponsor) on public.event_prizes to authenticated;
+grant update (name, sponsor) on public.event_prizes to authenticated;
+
 -- ---------------------------------------------------------------------------
 -- profiles policies
 -- Other runners' profiles are never readable. Organizers can read the profiles
@@ -232,3 +243,23 @@ create policy "Organizers read results of their events"
 create policy "Organizers delete results of their events"
   on public.results for delete to authenticated
   using (public.owns_registration_event(registration_id));
+
+-- ---------------------------------------------------------------------------
+-- event_prizes policies (the triggers in 02_triggers.sql add the other rules)
+-- ---------------------------------------------------------------------------
+create policy "Organizers read prizes of their events"
+  on public.event_prizes for select to authenticated
+  using (public.owns_event(event_id));
+
+create policy "Organizers add prizes to their events"
+  on public.event_prizes for insert to authenticated
+  with check (public.owns_event(event_id));
+
+create policy "Organizers update prizes of their events"
+  on public.event_prizes for update to authenticated
+  using (public.owns_event(event_id))
+  with check (public.owns_event(event_id));
+
+create policy "Organizers delete prizes of their events"
+  on public.event_prizes for delete to authenticated
+  using (public.owns_event(event_id));

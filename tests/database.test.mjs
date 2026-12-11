@@ -1,7 +1,7 @@
 // Database tests (npm run test:db): TC-01 to TC-05, TC-08 to TC-17, and extra
 // cases for editing, payments, releasing unpaid slots, removing a runner, the
 // registration limit, the account list, account deletion, text limits, the
-// event status path, the fee lock, results, and the phone rules.
+// event status path, the fee lock, results, the phone rules, and raffle prizes.
 // They run against the Supabase project with the publishable key as the test
 // accounts, so RLS, grants, triggers, and functions are all exercised.
 // Requires npm run accounts and supabase/06_seed.sql. Test events are named
@@ -580,8 +580,26 @@ test('Extra (FR-08): editing before the deadline keeps the bib and follows the f
   assert.equal(toPaid.shirt_size, 'L');
   assert.equal(toPaid.payment_status, 'unpaid');
 
-  // Back to the free category: no payment needed.
-  expectOk(await setPayment(organizer1, registration.id, 'paid'));
+  // Once paid, the fee differs from the free category, so the switch is refused.
+  expectOk(await setPayment(organizer1, registration.id, 'paid', 'OR-0600'));
+  expectError(
+    await updateRegistration(runner1, registration.id, categories['3K'].id, 'L'),
+    /already paid/
+  );
+  const kept = expectOk(
+    await organizer1.client
+      .from('registrations')
+      .select('category_id, payment_status, paid_amount, payment_reference')
+      .eq('id', registration.id)
+      .single()
+  );
+  assert.equal(kept.category_id, categories['10K'].id);
+  assert.equal(kept.payment_status, 'paid');
+  assert.equal(Number(kept.paid_amount), 600);
+  assert.equal(kept.payment_reference, 'OR-0600');
+
+  // After the organizer undoes the payment, the switch to the free category works.
+  expectOk(await setPayment(organizer1, registration.id, 'unpaid'));
   const toFree = expectOk(await updateRegistration(runner1, registration.id, categories['3K'].id, 'L'));
   assert.equal(toFree.payment_status, 'not_required');
 });
@@ -617,28 +635,93 @@ test('Extra (payments): a second "paid" is rejected and the first receipt is kep
   const undone = expectOk(await setPayment(organizer1, registration.id, 'unpaid'));
   assert.equal(undone.paid_at, null);
   assert.equal(undone.payment_reference, null);
+  assert.ok(new Date(undone.payment_due_at) > new Date(), 'an undone payment gets a new due date in the future');
   expectError(await setPayment(organizer1, registration.id, 'unpaid'), /already marked as unpaid/);
 });
 
-test('Extra (payments): the amount received stays when a paid runner changes category', async () => {
+test('Extra (payments): a paid runner can only switch to a category with the same fee', async () => {
   const { categories } = await createEvent(organizer1, {
-    name: 'Paid amount',
+    name: 'Paid switch',
     categories: [
       { name: '5K', fee: 300 },
       { name: '10K', distanceKm: 10, fee: 800 },
+      { name: '3K walk', distanceKm: 3, fee: 300 },
     ],
   });
   const registration = expectOk(await register(runner1, categories['5K'].id));
   assert.equal(registration.paid_amount, null);
-  const paid = expectOk(await setPayment(organizer1, registration.id, 'paid'));
+  const paid = expectOk(await setPayment(organizer1, registration.id, 'paid', 'OR-2001'));
   assert.equal(Number(paid.paid_amount), 300);
+  const readRow = async () =>
+    expectOk(
+      await organizer1.client
+        .from('registrations')
+        .select('category_id, payment_status, paid_amount, payment_reference')
+        .eq('id', registration.id)
+        .single()
+    );
 
-  const switched = expectOk(await updateRegistration(runner1, registration.id, categories['10K'].id, 'M'));
-  assert.equal(switched.payment_status, 'paid');
-  assert.equal(Number(switched.paid_amount), 300, 'the runner paid 300, not the 10K fee of 800');
+  // A different fee is refused and nothing changes.
+  expectError(await updateRegistration(runner1, registration.id, categories['10K'].id, 'M'), /already paid/);
+  const refused = await readRow();
+  assert.equal(refused.category_id, categories['5K'].id);
+  assert.equal(refused.payment_status, 'paid');
+  assert.equal(Number(refused.paid_amount), 300);
+  assert.equal(refused.payment_reference, 'OR-2001');
 
+  // The same fee is fine and the registration stays paid.
+  const sameFee = expectOk(await updateRegistration(runner1, registration.id, categories['3K walk'].id, 'M'));
+  assert.equal(sameFee.category_id, categories['3K walk'].id);
+  assert.equal(sameFee.payment_status, 'paid');
+  assert.equal(Number(sameFee.paid_amount), 300);
+
+  // The organizer undoes the payment: unpaid, with a fresh due date about 3 days away.
   const undone = expectOk(await setPayment(organizer1, registration.id, 'unpaid'));
   assert.equal(undone.paid_amount, null);
+  assert.ok(
+    Math.abs(new Date(undone.payment_due_at) - (Date.now() + 3 * DAY)) < 5 * 60 * 1000,
+    'the due date should be about 3 days from the undo'
+  );
+
+  // Now the switch works, the runner owes the new fee, and the new fee is what gets recorded.
+  const switched = expectOk(await updateRegistration(runner1, registration.id, categories['10K'].id, 'M'));
+  assert.equal(switched.category_id, categories['10K'].id);
+  assert.equal(switched.payment_status, 'unpaid');
+  assert.ok(new Date(switched.payment_due_at) > new Date(), 'the due date is still ahead');
+  const paidAgain = expectOk(await setPayment(organizer1, registration.id, 'paid'));
+  assert.equal(Number(paidAgain.paid_amount), 800);
+});
+
+test('Extra (payments): "paid" is refused if the runner switched category after the organizer looked', async () => {
+  const { categories } = await createEvent(organizer1, {
+    name: 'Expected category',
+    categories: [{ name: '5K', fee: 300 }, { name: '10K', fee: 800 }],
+  });
+  const registration = expectOk(await register(runner1, categories['5K'].id));
+  expectOk(await updateRegistration(runner1, registration.id, categories['10K'].id, 'M'));
+  const markPaid = (expectedCategoryId) =>
+    organizer1.client.rpc('set_payment_status', {
+      p_registration_id: registration.id,
+      p_payment_status: 'paid',
+      p_expected_category_id: expectedCategoryId,
+    });
+
+  expectError(await markPaid(categories['5K'].id), /changed category/);
+  assert.equal(Number(expectOk(await markPaid(categories['10K'].id)).paid_amount), 800);
+});
+
+test('Extra (payments): the due date after an undo never passes the registration deadline', async () => {
+  const { event, categories } = await createEvent(organizer1, {
+    name: 'Undo due date',
+    categories: [{ name: '5K', fee: 300 }],
+    deadlineIn: DAY,
+  });
+  const registration = expectOk(await register(runner1, categories['5K'].id));
+  expectOk(await setPayment(organizer1, registration.id, 'paid'));
+
+  const undone = expectOk(await setPayment(organizer1, registration.id, 'unpaid'));
+  // The deadline is 1 day away, which is sooner than 3 days.
+  assert.equal(new Date(undone.payment_due_at).getTime(), new Date(event.registration_deadline).getTime());
 });
 
 test('Extra (release): only overdue unpaid registrations are released, by their own organizer', async () => {
@@ -735,6 +818,9 @@ test('Extra (account deletion): a paid registration for an upcoming race blocks 
   expectOk(await setPayment(organizer1, registration.id, 'paid'));
 
   expectError(await client.rpc('delete_my_account'), /paid registration for an upcoming race/);
+  // An unpaid registration blocks it too: deleting the last bib would hand it to the next runner.
+  expectOk(await setPayment(organizer1, registration.id, 'unpaid'));
+  expectError(await client.rpc('delete_my_account'), /registered for an upcoming race/);
   // An organizer with a published event cannot delete the account either.
   expectError(await organizer1.client.rpc('delete_my_account'), /still manage events/);
 
@@ -946,4 +1032,285 @@ test('Extra (results hidden when empty): removing the last result hides the lead
   assert.equal(hidden.results_published, false, 'the last result is gone, so the results are hidden again');
   const leaderboard = expectOk(await runner1.client.from('leaderboard').select('*').eq('event_id', event.id));
   assert.equal(leaderboard.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Raffle prizes
+// ---------------------------------------------------------------------------
+
+// Adds `count` prizes to an event; resolves to { data: [{ id }], error }.
+function insertPrizes(user, eventId, count = 1) {
+  const rows = Array.from({ length: count }, (_, index) => ({
+    event_id: eventId,
+    name: `Test prize ${index + 1}`,
+    sponsor: 'Test sponsor',
+  }));
+  return user.client.from('event_prizes').insert(rows).select('id');
+}
+
+function drawPrize(user, prizeId, redraw = false) {
+  return user.client.rpc('draw_prize', { p_prize_id: prizeId, p_redraw: redraw });
+}
+
+function claimPrize(user, prizeId, claimed) {
+  return user.client.rpc('set_prize_claimed', { p_prize_id: prizeId, p_claimed: claimed });
+}
+
+function removeRegistration(organizer, registrationId) {
+  return organizer.client.rpc('organizer_cancel_registration', { p_registration_id: registrationId });
+}
+
+function checkInRunner(organizer, registration) {
+  return organizer.client.rpc('scan_ticket', { p_ticket_token: registration.ticket_token, p_mode: 'check_in' });
+}
+
+// What `user` sees of one prize in the prize_board view.
+async function prizeBoardRow(user, prizeId) {
+  return expectOk(await user.client.from('prize_board').select('*').eq('prize_id', prizeId).single());
+}
+
+// A published free event with the runners registered, in order. `checkedIn`
+// lists the positions of the runners who are checked in.
+async function prizeEvent(name, runners, checkedIn = []) {
+  const { event, categories } = await createEvent(organizer1, { name, categories: [{ name: '5K' }] });
+  const registrations = [];
+  for (const runner of runners) {
+    registrations.push(expectOk(await register(runner, categories['5K'].id)));
+  }
+  for (const position of checkedIn) {
+    expectOk(await checkInRunner(organizer1, registrations[position]));
+  }
+  return { event, registrations };
+}
+
+// Registration is closed and the race has started. The deadline moves into the
+// past together with the start, so the deadline never ends up after the start.
+async function startRaceNow(eventId) {
+  expectOk(
+    await organizer1.client
+      .from('events')
+      .update({
+        status: 'closed',
+        registration_deadline: new Date(Date.now() - 2 * HOUR).toISOString(),
+        start_at: new Date(Date.now() - HOUR).toISOString(),
+      })
+      .eq('id', eventId)
+      .select()
+      .single()
+  );
+}
+
+test('Extra (prizes: protected columns): the winner, claim, and skipped list cannot be written directly', async () => {
+  const { event, registrations } = await prizeEvent('Prize columns', [runner1]);
+  const [prize] = expectOk(await insertPrizes(organizer1, event.id));
+  const table = () => organizer1.client.from('event_prizes');
+  const update = (values) => table().update(values).eq('id', prize.id).select();
+
+  expectError(await update({ winner_registration_id: registrations[0].id }), /permission denied/i);
+  expectError(await update({ claimed_at: new Date().toISOString() }), /permission denied/i);
+  expectError(await update({ skipped_registration_ids: [registrations[0].id] }), /permission denied/i);
+  expectError(
+    await table().insert({ event_id: event.id, name: 'Rigged', winner_registration_id: registrations[0].id }),
+    /permission denied/i
+  );
+  expectError(
+    await table().insert({ event_id: event.id, name: 'Rigged', claimed_at: new Date().toISOString() }),
+    /permission denied/i
+  );
+
+  // The name and sponsor can still be edited before the draw.
+  const [renamed] = expectOk(await update({ name: 'Renamed prize', sponsor: null }));
+  assert.equal(renamed.name, 'Renamed prize');
+  assert.equal(renamed.sponsor, null);
+  assert.equal((await prizeBoardRow(organizer1, prize.id)).winner_bib, null);
+});
+
+test('Extra (prizes: access): runners read no prize table, and other organizers cannot add, draw, or claim', async () => {
+  const { event } = await prizeEvent('Prize access', [runner1], [0]);
+  const [prize] = expectOk(await insertPrizes(organizer1, event.id));
+  await startRaceNow(event.id);
+
+  for (const user of [runner1, organizer2]) {
+    const rows = expectOk(await user.client.from('event_prizes').select('*').eq('event_id', event.id));
+    assert.equal(rows.length, 0, 'only the event organizer reads event_prizes');
+    expectError(await insertPrizes(user, event.id), /Event not found|row-level security/i);
+    expectError(await drawPrize(user, prize.id), /Prize not found/);
+    expectError(await claimPrize(user, prize.id, true), /Prize not found/);
+  }
+
+  // A delete by another organizer matches no row, so the prize is still there, undrawn.
+  expectOk(await organizer2.client.from('event_prizes').delete().eq('id', prize.id));
+  assert.equal((await prizeBoardRow(organizer1, prize.id)).winner_bib, null);
+});
+
+test('Extra (prizes: timing): drawing needs a closed event and a race that has started', async () => {
+  const { event } = await prizeEvent('Prize timing', [runner1], [0]);
+  const [prize] = expectOk(await insertPrizes(organizer1, event.id));
+
+  expectError(await drawPrize(organizer1, prize.id), /Close registration first/);
+  await setEventStatus(organizer1, event.id, 'closed');
+  expectError(await drawPrize(organizer1, prize.id), /Drawing opens when the race starts/);
+
+  await startRaceNow(event.id);
+  expectOk(await drawPrize(organizer1, prize.id));
+});
+
+test('Extra (prizes: eligibility): only checked-in runners with an active registration can win, one prize each', async () => {
+  // runner1 is checked in; runner2 only registered; runner3 checked in, then cancelled.
+  const { event, registrations } = await prizeEvent('Prize eligibility', [runner1, runner2, runner3], [0, 2]);
+  expectOk(await cancel(runner3, registrations[2].id));
+  const [first, second] = expectOk(await insertPrizes(organizer1, event.id, 2));
+  await startRaceNow(event.id);
+
+  const won = expectOk(await drawPrize(organizer1, first.id));
+  assert.equal(won.winner_registration_id, registrations[0].id);
+  // runner1 already has a prize, and nobody else qualifies.
+  expectError(await drawPrize(organizer1, second.id), /Nobody can win this prize/);
+
+  assert.equal((await prizeBoardRow(organizer1, first.id)).winner_bib, registrations[0].bib_number);
+  assert.equal((await prizeBoardRow(organizer1, second.id)).winner_bib, null);
+});
+
+test('Extra (prizes: redraw): a drawn prize needs a redraw, the old winner is skipped, a claimed prize is final', async () => {
+  const { event, registrations } = await prizeEvent('Prize redraw', [runner1, runner2], [0]);
+  const [first, second] = expectOk(await insertPrizes(organizer1, event.id, 2));
+  await startRaceNow(event.id);
+
+  expectOk(await drawPrize(organizer1, first.id));
+  expectError(await drawPrize(organizer1, first.id), /already drawn/);
+  // Nobody else is checked in, so the redraw has nobody to pick and changes nothing.
+  expectError(await drawPrize(organizer1, first.id, true), /Nobody can win this prize/);
+  const unchanged = await prizeBoardRow(organizer1, first.id);
+  assert.equal(unchanged.winner_registration_id, registrations[0].id);
+  assert.equal(unchanged.redraw_count, 0);
+
+  // runner2 arrives: the redraw replaces runner1, who is skipped for every prize.
+  expectOk(await checkInRunner(organizer1, registrations[1]));
+  const redrawn = expectOk(await drawPrize(organizer1, first.id, true));
+  assert.equal(redrawn.winner_registration_id, registrations[1].id);
+  assert.equal((await prizeBoardRow(organizer1, first.id)).redraw_count, 1);
+  expectError(await drawPrize(organizer1, second.id), /Nobody can win this prize/);
+
+  // Claiming: needs a winner, can be undone, and blocks a redraw.
+  expectError(await claimPrize(organizer1, second.id, true), /no winner/);
+  assert.ok(expectOk(await claimPrize(organizer1, first.id, true)).claimed_at, 'claimed_at should be set');
+  expectError(await drawPrize(organizer1, first.id, true), /already claimed/);
+  assert.equal(expectOk(await claimPrize(organizer1, first.id, false)).claimed_at, null);
+});
+
+test('Extra (prizes: winner stays registered): a winner cannot be removed until the prize is redrawn', async () => {
+  const { event, registrations } = await prizeEvent('Prize winner removal', [runner1, runner2], [0, 1]);
+  const [prize] = expectOk(await insertPrizes(organizer1, event.id));
+  await startRaceNow(event.id);
+
+  const firstWinner = expectOk(await drawPrize(organizer1, prize.id)).winner_registration_id;
+  expectError(await removeRegistration(organizer1, firstWinner), /won a raffle prize/);
+
+  // The redraw picks the other runner; the old winner can then be removed.
+  const secondWinner = expectOk(await drawPrize(organizer1, prize.id, true)).winner_registration_id;
+  assert.notEqual(secondWinner, firstWinner);
+  assert.ok(registrations.some((registration) => registration.id === secondWinner));
+  const removed = expectOk(await removeRegistration(organizer1, firstWinner));
+  assert.equal(removed.status, 'cancelled');
+  expectError(await removeRegistration(organizer1, secondWinner), /won a raffle prize/);
+});
+
+test('Extra (prizes: drawn prize is locked): renaming or deleting a prize with a winner gives a clear error', async () => {
+  const { event } = await prizeEvent('Prize locked', [runner1], [0]);
+  const [drawn, undrawn] = expectOk(await insertPrizes(organizer1, event.id, 2));
+  await startRaceNow(event.id);
+  expectOk(await drawPrize(organizer1, drawn.id));
+
+  const rename = organizer1.client.from('event_prizes').update({ name: 'New name' }).eq('id', drawn.id).select();
+  expectError(await rename, /already has a winner/);
+  expectError(await organizer1.client.from('event_prizes').delete().eq('id', drawn.id), /already has a winner/);
+  assert.notEqual((await prizeBoardRow(organizer1, drawn.id)).winner_bib, null, 'the winner is still there');
+
+  // A prize nobody has won can still be removed.
+  expectOk(await organizer1.client.from('event_prizes').delete().eq('id', undrawn.id));
+  const left = expectOk(await organizer1.client.from('prize_board').select('prize_id').eq('event_id', event.id));
+  assert.deepEqual(left, [{ prize_id: drawn.id }]);
+});
+
+test('Extra (prizes: board): winners are shown to runners without ids, and the organizer sees the registration', async () => {
+  const { event, registrations } = await prizeEvent('Prize board', [runner1, runner2], [0]);
+  const [prize] = expectOk(await insertPrizes(organizer1, event.id));
+
+  // Before the draw everyone sees the prize and nobody is the winner.
+  for (const viewer of [runner1, runner2, organizer1]) {
+    const row = await prizeBoardRow(viewer, prize.id);
+    assert.equal(row.name, 'Test prize 1');
+    assert.equal(row.sponsor, 'Test sponsor');
+    assert.equal(row.winner_bib, null);
+    assert.equal(row.winner_name, null);
+    assert.equal(row.claimed_at, null);
+    assert.equal(row.redraw_count, 0);
+    assert.equal(row.is_mine, false);
+    assert.equal(row.winner_registration_id, null);
+  }
+
+  await startRaceNow(event.id);
+  expectOk(await drawPrize(organizer1, prize.id));
+  expectOk(await claimPrize(organizer1, prize.id, true));
+
+  const other = await prizeBoardRow(runner2, prize.id);
+  assert.equal(other.winner_bib, registrations[0].bib_number);
+  assert.equal(other.winner_name, 'Test Runner One');
+  assert.equal(other.is_mine, false);
+  assert.equal(other.winner_registration_id, null, 'runners never get the registration id');
+  assert.ok(other.claimed_at, 'claimed_at shows once there is a winner');
+
+  const winner = await prizeBoardRow(runner1, prize.id);
+  assert.equal(winner.is_mine, true);
+  assert.equal(winner.winner_registration_id, null);
+
+  const organizerView = await prizeBoardRow(organizer1, prize.id);
+  assert.equal(organizerView.winner_registration_id, registrations[0].id);
+  assert.equal(organizerView.is_mine, false);
+});
+
+test('Extra (prizes: drafts): prizes of a draft event are visible to its organizer only', async () => {
+  const { event } = await createEvent(organizer1, { name: 'Prize draft', categories: [{ name: '5K' }], publish: false });
+  expectOk(await insertPrizes(organizer1, event.id));
+  const board = (user) => user.client.from('prize_board').select('prize_id').eq('event_id', event.id);
+
+  assert.equal(expectOk(await board(runner1)).length, 0);
+  assert.equal(expectOk(await board(organizer1)).length, 1);
+  // Publishing the event shows the prize list ("what you can win").
+  await setEventStatus(organizer1, event.id, 'published');
+  assert.equal(expectOk(await board(runner1)).length, 1);
+});
+
+test('Extra (prizes: limits): at most 50 prizes, none on a cancelled event, and text length limits', async () => {
+  const { event } = await createEvent(organizer1, { name: 'Prize limit', categories: [{ name: '5K' }] });
+  const table = () => organizer1.client.from('event_prizes');
+
+  expectError(await table().insert({ event_id: event.id, name: 'x'.repeat(81) }), /event_prizes_text_length/);
+  expectError(await table().insert({ event_id: event.id, name: 'Prize', sponsor: 'x'.repeat(81) }), /event_prizes_text_length/);
+  expectError(await table().insert({ event_id: event.id, name: '   ' }), /check constraint/);
+
+  expectOk(await insertPrizes(organizer1, event.id, 50));
+  expectError(await insertPrizes(organizer1, event.id), /at most 50 prizes/);
+  const rows = expectOk(await table().select('id').eq('event_id', event.id));
+  assert.equal(rows.length, 50);
+
+  const cancelled = await createEvent(organizer1, { name: 'Prize cancelled', categories: [{ name: '5K' }] });
+  expectOk(await insertPrizes(organizer1, cancelled.event.id));
+  await setEventStatus(organizer1, cancelled.event.id, 'cancelled');
+  expectError(await insertPrizes(organizer1, cancelled.event.id), /cancelled event/);
+});
+
+test('Extra (prizes: parallel draws): two draws at the same moment with one eligible runner give one winner', async () => {
+  const { event } = await prizeEvent('Prize parallel', [runner1, runner2], [0]);
+  const [first, second] = expectOk(await insertPrizes(organizer1, event.id, 2));
+  await startRaceNow(event.id);
+
+  const attempts = await Promise.all([drawPrize(organizer1, first.id), drawPrize(organizer1, second.id)]);
+
+  assert.equal(attempts.filter((attempt) => !attempt.error).length, 1, 'exactly one draw should succeed');
+  for (const attempt of attempts.filter((item) => item.error)) {
+    assert.match(attempt.error.message, /Nobody can win this prize/);
+  }
+  const board = expectOk(await organizer1.client.from('prize_board').select('winner_bib').eq('event_id', event.id));
+  assert.equal(board.filter((row) => row.winner_bib !== null).length, 1);
 });

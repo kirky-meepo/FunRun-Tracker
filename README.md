@@ -16,6 +16,7 @@ One JavaScript codebase runs as a website and as an Android app (Expo Go).
 - Registration slip for paying the organizer (payment due 3 days after registering)
 - QR race ticket, saved on the device so it opens without a connection
 - My runs (upcoming and past) and per-category leaderboards
+- Raffle prizes on the event page, with the winners after the draw and a "You won!" message
 
 **Organizers**
 - Overview: totals, items that need attention, upcoming races, latest registrations
@@ -24,6 +25,7 @@ One JavaScript codebase runs as a website and as an Android app (Expo Go).
 - Participant list with search (name, bib, slip number), payment recording (OR/GCash reference), release of overdue unpaid slots, and removal of a registration before the race
 - Scan: kit claiming and race-day check-in by QR (phone camera) or by name/bib lookup
 - Results: enter finish times, DNF, or DNS by bib, correct them, publish or hide the leaderboard
+- Raffle prizes: add prizes with sponsors, draw winners at random from the checked-in runners on race day (the draw runs in the database), redraw a no-show, mark prizes as claimed
 - Accounts: every signed-up account and its registrations in the organizer's events (emails only for the organizer's own participants)
 
 ## Tech stack
@@ -109,7 +111,7 @@ Supabase Auth settings used by the app:
 | `demo.runner1..6@example.com` | runner | Sample runners |
 | `test.organizer1..2@example.com`, `test.runner1..3@example.com` | both | Database tests only |
 
-Demo events (dates relative to the seed run): Rizal Park Sunrise Run (open, 10 days away), Quezon City Night Run (open, 30 days away), Marikina River Fun Run (finished, results published, with a 5K tie and a 10K DNF), Bonifacio Day Run (draft).
+Demo events (dates relative to the seed run): Rizal Park Sunrise Run (open, 10 days away), Quezon City Night Run (open, 30 days away), Marikina River Fun Run (finished, results published, with a 5K tie and a 10K DNF), Bonifacio Day Run (draft). The two open events also get sample raffle prizes.
 
 `npm run test:db` should end with `fail 0`; run `clear_test_data.sql` afterward.
 
@@ -138,6 +140,7 @@ Key files:
 | Offline tickets | `lib/tickets.js`, `components/QrTicket.js` |
 | Scanning | `app/(app)/(tabs)/scan.js`, `components/TicketScanner.js`, `lib/scan.js` |
 | Results | `app/(app)/manage/[id]/results.js`, `app/(app)/results/[id].js`, `lib/results.js` |
+| Raffle prizes | `app/(app)/manage/[id]/prizes.js`, `components/PrizeList.js`, `lib/prizes.js` |
 
 ## Security
 

@@ -99,6 +99,10 @@ The events feed makes two requests: the list of open events, then the slot count
 
 This was measured from a computer, not from a phone on mobile data, so the phone figure will be higher. The proposal's target is an average of 3 seconds or less.
 
+## New database rules: tests written, not yet run
+
+Rules: a runner who already paid cannot switch to a category with a different fee (the same fee keeps the registration paid), and undoing a payment sets a due date 3 days from now, never after the registration deadline. Tests: the FR-08 edit test, "a paid runner can only switch to a category with the same fee", and "the due date after an undo never passes the registration deadline". They have **not been run** (no test accounts); the Pass entries above for the FR-08 edit test and the paid-amount test describe the earlier versions. The CSV unit tests (`npm run test:unit`) pass; the export, the shirt counts, and the waiver checkbox were not tried in a browser or on a phone.
+
 ## Not tested yet
 
 - The camera QR scanner on a phone (Expo Go). The web version has no camera, so kit claiming was tested through the name and bib lookup, which uses the same database function.

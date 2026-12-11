@@ -33,9 +33,6 @@ function paymentNote(registration, newCategory) {
   if (registration.payment_status === 'not_required') {
     return 'This category has a fee, so your payment status will change to Unpaid.';
   }
-  if (registration.payment_status === 'paid' && newFee !== Number(registration.category.fee)) {
-    return 'You stay marked as paid. Settle any difference in fee with the organizer.';
-  }
   return '';
 }
 
@@ -65,6 +62,17 @@ export default function EditRegistrationScreen() {
   const editable = canEditRegistration(registration, registration.event);
   const unchanged = categoryId === registration.category_id && shirtSize === registration.shirt_size;
   const newCategory = event.categories.find((category) => category.category_id === categoryId);
+  // The database refuses a paid runner's switch to a category with another fee.
+  const paid = registration.payment_status === 'paid';
+  const lockedIds = paid
+    ? event.categories
+        .filter(
+          (category) =>
+            category.category_id !== registration.category_id &&
+            Number(category.fee) !== Number(registration.paid_amount)
+        )
+        .map((category) => category.category_id)
+    : [];
 
   async function handleSave() {
     setMessage('');
@@ -96,6 +104,12 @@ export default function EditRegistrationScreen() {
       {!editable ? (
         <Notice type="error" message="This registration can no longer be changed (deadline passed, registration closed, or kit already claimed)." />
       ) : null}
+      {paid && editable ? (
+        <Notice
+          type="info"
+          message="You already paid for this category. To switch to a category with a different fee, ask the organizer to undo your payment first."
+        />
+      ) : null}
       <Notice type="error" message={message} />
 
       <Card title="Race category">
@@ -103,6 +117,7 @@ export default function EditRegistrationScreen() {
           categories={event.categories}
           value={categoryId}
           currentCategoryId={registration.category_id}
+          lockedIds={lockedIds}
           onChange={(value) => {
             setCategoryId(value);
             setMessage('');

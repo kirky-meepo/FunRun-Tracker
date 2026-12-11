@@ -17,7 +17,7 @@ It also uses device features (the camera to scan QR codes and on-device storage 
 | API | Provider | Type | Used for | Where in the code |
 | --- | --- | --- | --- | --- |
 | Auth API | Supabase | REST (JSON) | Sign up, log in, sessions, password reset, change password | `lib/auth.js` |
-| Data API (PostgREST) | Supabase | REST (JSON) | Reading tables and views; calling database functions (RPC) | `lib/events.js`, `lib/registrations.js`, `lib/participants.js`, `lib/results.js`, `lib/scan.js`, `lib/accounts.js`, `lib/overview.js` |
+| Data API (PostgREST) | Supabase | REST (JSON) | Reading tables and views; calling database functions (RPC) | `lib/events.js`, `lib/registrations.js`, `lib/participants.js`, `lib/results.js`, `lib/prizes.js`, `lib/scan.js`, `lib/accounts.js`, `lib/overview.js` |
 | Static Maps API | Geoapify | REST (returns a PNG image) | Venue map with a pin; race route drawn on a map | `lib/maps.js` (`staticMapUrl`, `routeMapUrl`), `components/MapImage.js` |
 | Routing API | Geoapify | REST (GeoJSON) | Walking path and distance through the route's stops | `lib/maps.js` (`calculateRoute`) |
 | Address Autocomplete API | Geoapify | REST (JSON) | "Find the venue" search in the event form (Philippines only) | `lib/maps.js` (`searchPlaces`), `components/PlaceSearch.js` |
@@ -298,6 +298,39 @@ The same response is shown whether or not the email has an account, so the featu
 - **Overview** loads the organizer's events (`GET events?organizer_id=eq.<id>`), their slot counts (`category_slots`), and all registrations of those events, then adds everything up in the app: registered vs. slots, money collected and unpaid, kits claimed, and an "attention" list (overdue payments, races to close or finish, unpublished results, almost-full categories).
 - **Accounts** calls `POST /rpc/list_accounts`. Emails and last log-in times live in Supabase's private login table, which the app cannot read directly, so this function (organizers only) returns name, role, join date, last log-in, and each account's registrations in the caller's events. The email is included only for the caller and the caller's own participants. It never returns phone numbers or emergency contacts.
 
+### 5.11 Raffle prizes
+
+| Step | Who | API call |
+| --- | --- | --- |
+| Add prizes (a quantity of 5 is 5 rows in one request) | Organizer | `POST /rest/v1/event_prizes` `[{ event_id, name, sponsor }, ...]` |
+| Remove an undrawn prize | Organizer | `DELETE /rest/v1/event_prizes?id=eq.<uuid>` |
+| Draw or redraw | Organizer | `POST /rpc/draw_prize` `{ p_prize_id, p_redraw }` |
+| Mark as claimed, or undo | Organizer | `POST /rpc/set_prize_claimed` `{ p_prize_id, p_claimed }` |
+| Read the prizes and winners | Everyone | `GET /rest/v1/prize_board?event_id=eq.<uuid>&order=created_at,prize_id` |
+
+- The winner is picked inside `draw_prize`, never in the app. The app cannot write the winner, the claim time, or the skipped list: those columns are not granted to it.
+- Eligible runners: checked in (**Scan**, then **Race-day check-in**), not unpaid, not cancelled, not the organizer, not already a winner, not skipped by an earlier redraw. A redraw skips the replaced winner for every prize of the event.
+- `prize_board` shows the prize list to every signed-in user (drafts only to their organizer) and fills in the winner's bib and name after the draw. `is_mine` marks the caller's own win; the winning registration id is shown to the organizer only.
+- The prize request is optional on the runner pages: when it fails, the event and registration pages still show.
+
+```mermaid
+sequenceDiagram
+    actor Org as Organizer
+    participant App
+    participant DB as Supabase (PostgreSQL)
+    actor Runner
+    Org->>App: Draw winner
+    App->>DB: rpc draw_prize(prize, false)
+    DB->>DB: lock the event, check closed or completed and started
+    DB->>DB: pick one eligible checked-in runner at random
+    DB-->>App: prize with the winner's registration
+    App-->>Org: "#005 Maria" shown big
+    Runner->>App: open the event or registration
+    App->>DB: GET prize_board?event_id=...
+    DB-->>App: winner bib and name, is_mine
+    App-->>Runner: "You won!"
+```
+
 ## 6. Database quick reference
 
 | Kind | Name | Purpose |
@@ -307,14 +340,17 @@ The same response is shown whether or not the email has an account, so the featu
 | Table | `event_categories` | Distance, slot limit, fee, route (JSON) |
 | Table | `registrations` | Runner, category, shirt, bib, ticket token, status, payment, kit claim, check-in |
 | Table | `results` | Finish time and status per registration |
+| Table | `event_prizes` | Raffle prizes, winner, claim time (organizer only) |
 | View | `category_slots` | Slots left per category (no runner details) |
 | View | `leaderboard` | Ranked published results (no contact details) |
+| View | `prize_board` | Prize list for everyone; winner bib and name after the draw |
 | Function | `register_for_event`, `update_registration`, `cancel_registration` | Runner registration changes |
 | Function | `set_payment_status`, `release_unpaid_registration`, `release_overdue_registrations`, `organizer_cancel_registration` | Payments, releasing unpaid slots, removing a registration before the race |
 | Function | `scan_ticket` | Kit claim and check-in |
 | Function | `save_result`, `publish_results` | Results |
+| Function | `draw_prize`, `set_prize_claimed` | Raffle draw and claiming |
 | Function | `list_accounts` | Accounts tab |
-| Function | `delete_my_account` | Account deletion (blocked while the user manages non-draft events or has a paid registration for a race not yet held) |
+| Function | `delete_my_account` | Account deletion (blocked while the user manages non-draft events or is registered for a race not yet held) |
 
 ## 7. Keys and security
 

@@ -10,6 +10,7 @@ import DateBlock from '../../../../components/DateBlock';
 import FadeIn from '../../../../components/FadeIn';
 import { CalendarClock, CalendarDays, MapPin, Ticket } from '../../../../components/icons';
 import InfoRow from '../../../../components/InfoRow';
+import PrizeList from '../../../../components/PrizeList';
 import Screen from '../../../../components/Screen';
 import SlotsBar from '../../../../components/SlotsBar';
 import { ErrorView, LoadingView } from '../../../../components/StateViews';
@@ -27,21 +28,31 @@ import {
   formatMoney,
   formatPriceRange,
 } from '../../../../lib/format';
+import { fetchPrizes } from '../../../../lib/prizes';
 import { fetchActiveRegistrationForEvent } from '../../../../lib/registrations';
 import { eventBadge, isRegistrationOpen } from '../../../../lib/status';
 import { colors, spacing, type, wideBreakpoint } from '../../../../lib/theme';
 import { useLoader } from '../../../../lib/useLoader';
 import { showsWeather } from '../../../../lib/weather';
 
-// Loads the event and, if there is one, the runner's own active registration.
+// Loads the event, the runner's own active registration (if any), and the raffle
+// prizes. The prizes are optional: when that request fails the page still shows.
 async function loadEventPage(eventId, userId) {
-  const [eventResult, registrationResult] = await Promise.all([
+  const [eventResult, registrationResult, prizesResult] = await Promise.all([
     fetchEvent(eventId),
     fetchActiveRegistrationForEvent(userId, eventId),
+    fetchPrizes(eventId),
   ]);
   if (eventResult.error) return eventResult;
   if (registrationResult.error) return { data: null, error: registrationResult.error };
-  return { data: { event: eventResult.data, myRegistration: registrationResult.data }, error: null };
+  return {
+    data: {
+      event: eventResult.data,
+      myRegistration: registrationResult.data,
+      prizes: prizesResult.error ? [] : prizesResult.data,
+    },
+    error: null,
+  };
 }
 
 // What the Register area says and does, depending on the event.
@@ -73,7 +84,7 @@ export default function EventDetailsScreen() {
   if (loading) return <LoadingView />;
   if (!data) return <ErrorView message={friendlyError(error)} onRetry={reload} />;
 
-  const { event, myRegistration } = data;
+  const { event, myRegistration, prizes } = data;
   const status = eventBadge(event.status);
   const state = registerState(event, myRegistration);
 
@@ -172,6 +183,12 @@ export default function EventDetailsScreen() {
               ))}
             </Card>
           </FadeIn>
+
+          {prizes.length > 0 ? (
+            <FadeIn delay={180}>
+              <PrizeList prizes={prizes} />
+            </FadeIn>
+          ) : null}
         </View>
 
         {isWide ? <View style={styles.sideColumn}>{registerCard}</View> : null}

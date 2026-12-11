@@ -177,8 +177,34 @@ create table public.results (
 );
 
 -- ---------------------------------------------------------------------------
+-- event_prizes: raffle prizes of an event. The organizer lists them; the winner
+-- is picked only by draw_prize() in 04_functions.sql. A prize is "drawn" when
+-- winner_registration_id is set (it becomes undrawn again if the winner deletes
+-- their account, but a claimed prize stays final). skipped_registration_ids holds redrawn winners (no-shows):
+-- they are left out of every later draw of the event.
+-- ---------------------------------------------------------------------------
+create table public.event_prizes (
+  id uuid primary key default gen_random_uuid(),
+  event_id uuid not null references public.events (id) on delete cascade,
+  name text not null check (length(trim(name)) > 0),
+  sponsor text,
+  winner_registration_id uuid references public.registrations (id) on delete set null,
+  skipped_registration_ids uuid[] not null default '{}',
+  claimed_at timestamptz,
+  created_at timestamptz not null default now(),
+  -- Text limits match LIMITS in lib/validation.js.
+  constraint event_prizes_text_length check (length(name) <= 80 and length(sponsor) <= 80)
+);
+
+-- One prize per runner: a registration can be the winner of only one prize.
+create unique index event_prizes_one_per_winner
+  on public.event_prizes (winner_registration_id)
+  where winner_registration_id is not null;
+
+-- ---------------------------------------------------------------------------
 -- Indexes for the lookups the app and the security rules make most often.
 -- ---------------------------------------------------------------------------
+create index event_prizes_event_id_idx on public.event_prizes (event_id);
 create index events_organizer_id_idx on public.events (organizer_id);
 create index events_status_start_at_idx on public.events (status, start_at);
 create index registrations_user_id_idx on public.registrations (user_id);
@@ -197,3 +223,4 @@ alter table public.events enable row level security;
 alter table public.event_categories enable row level security;
 alter table public.registrations enable row level security;
 alter table public.results enable row level security;
+alter table public.event_prizes enable row level security;

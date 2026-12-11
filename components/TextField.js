@@ -1,7 +1,7 @@
 import { Eye, EyeOff } from './icons';
 import { forwardRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { colors, radius, sizes, spacing, type } from '../lib/theme';
+import { colors, radius, sizes, type } from '../lib/theme';
 
 // Text input: label, 52px field, optional icon and `prefix`, green focus and
 // rose error borders, and a show/hide toggle for passwords.

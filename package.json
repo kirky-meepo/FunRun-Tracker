@@ -10,7 +10,7 @@
     "deploy": "expo export --platform web && npx eas-cli@27.11.0 deploy --prod",
     "accounts": "node --env-file=.env scripts/create-accounts.mjs",
     "test:db": "node --env-file=.env --test tests/database.test.mjs",
-    "test:unit": "node --test tests/weather.test.mjs"
+    "test:unit": "node --test tests/weather.test.mjs tests/csv.test.mjs"
   },
   "dependencies": {
     "@expo-google-fonts/plus-jakarta-sans": "^0.4.2",

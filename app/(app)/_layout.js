@@ -57,6 +57,7 @@ export default function AppLayout() {
           name="manage/[id]/results"
           options={{ title: 'Enter results', ...topBarOptions('/encode-results') }}
         />
+        <Stack.Screen name="manage/[id]/prizes" options={{ title: 'Raffle prizes', ...topBarOptions('/organizer') }} />
       </Stack.Protected>
     </Stack>
   );

@@ -208,7 +208,85 @@ create or replace trigger results_unpublish_when_empty
   for each row execute function public.results_unpublish_when_empty();
 
 -- ---------------------------------------------------------------------------
--- 7. These functions only run as triggers, so nobody needs to call them
+-- 7. Raffle prize rules (these are triggers, not row-level security, so a
+--    refused change gives a clear message instead of silently changing 0 rows):
+--    - prizes can be added only by the event's organizer, not to a cancelled
+--      event, and at most 50 per event
+--    - a prize with a winner cannot be renamed or deleted (redraw it first)
+--    security definer so the counts always include every row.
+-- ---------------------------------------------------------------------------
+create or replace function public.check_prize_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_event_status text;
+begin
+  if tg_op = 'DELETE' then
+    -- claimed_at outlives a winner who deleted their account.
+    if old.winner_registration_id is not null or old.claimed_at is not null then
+      raise exception 'This prize already has a winner and cannot be removed. Redraw it first.';
+    end if;
+    return old;
+  end if;
+
+  if tg_op = 'INSERT' then
+    if not public.owns_event(new.event_id) then
+      raise exception 'Event not found.';
+    end if;
+    -- Lock the event so two inserts at the limit cannot both pass.
+    select status into v_event_status from public.events where id = new.event_id for update;
+    if v_event_status = 'cancelled' then
+      raise exception 'Prizes cannot be added to a cancelled event.';
+    end if;
+    if (select count(*) from public.event_prizes where event_id = new.event_id) >= 50 then
+      raise exception 'An event can have at most 50 prizes.';
+    end if;
+    return new;
+  end if;
+
+  -- Only the name and sponsor can be edited, and only before the draw.
+  if (new.name is distinct from old.name or new.sponsor is distinct from old.sponsor)
+     and old.winner_registration_id is not null then
+    raise exception 'This prize already has a winner, so it cannot be renamed.';
+  end if;
+  return new;
+end;
+$$;
+
+create or replace trigger event_prizes_check_change
+  before insert or update or delete on public.event_prizes
+  for each row execute function public.check_prize_change();
+
+-- ---------------------------------------------------------------------------
+-- 8. A raffle winner's registration cannot be cancelled (by the runner, by
+--    the organizer, or by releasing an unpaid slot) until the prize is
+--    redrawn, so a prize never stays with a cancelled registration.
+-- ---------------------------------------------------------------------------
+create or replace function public.check_prize_winner_cancel()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if exists (select 1 from public.event_prizes where winner_registration_id = old.id) then
+    raise exception 'This runner won a raffle prize. Redraw that prize before cancelling the registration.';
+  end if;
+  return new;
+end;
+$$;
+
+create or replace trigger registrations_check_prize_winner
+  before update of status on public.registrations
+  for each row
+  when (new.status = 'cancelled' and old.status <> 'cancelled')
+  execute function public.check_prize_winner_cancel();
+
+-- ---------------------------------------------------------------------------
+-- 9. These functions only run as triggers, so nobody needs to call them
 --    directly. Supabase lets every API role call new functions by default;
 --    take that away. Triggers still fire: Postgres checks this permission
 --    only when the trigger is created, not each time it runs.
@@ -219,5 +297,7 @@ revoke execute on function
   public.check_event_update(),
   public.check_event_delete(),
   public.check_category_change(),
-  public.results_unpublish_when_empty()
+  public.results_unpublish_when_empty(),
+  public.check_prize_change(),
+  public.check_prize_winner_cancel()
 from public, anon, authenticated;

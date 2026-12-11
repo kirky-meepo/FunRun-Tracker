@@ -124,6 +124,8 @@ $$;
 --   new category is free                -> not_required
 --   free before, new category has a fee -> unpaid
 --   otherwise (unpaid or paid)          -> unchanged
+-- A paid runner can only move to a category with the same fee as the amount
+-- paid; for any other fee the organizer first undoes the payment.
 -- ---------------------------------------------------------------------------
 create or replace function public.update_registration(
   p_registration_id uuid,
@@ -189,6 +191,12 @@ begin
     for update;
     if not found then
       raise exception 'That category is not part of this event.';
+    end if;
+
+    -- Otherwise the amount received would no longer match the fee (or, for a
+    -- free category, the payment record would be erased).
+    if v_registration.payment_status = 'paid' and v_new_category.fee <> v_registration.paid_amount then
+      raise exception 'You already paid for this category. Ask the organizer to change your payment before switching categories.';
     end if;
 
     select count(*) into v_active
@@ -292,12 +300,18 @@ $$;
 -- The runner's registration slip is only a reference: the organizer finds the
 -- runner in the participant list (by name, bib, or slip number) before this.
 -- ---------------------------------------------------------------------------
+-- p_expected_category_id: the category the organizer saw when confirming. If the
+-- runner switched category in the meantime, "paid" is refused so the amount
+-- received always matches the fee the organizer saw. Optional, so older callers
+-- still work.
 drop function if exists public.set_payment_status(uuid, text);
+drop function if exists public.set_payment_status(uuid, text, text);
 
 create or replace function public.set_payment_status(
   p_registration_id uuid,
   p_payment_status text,
-  p_reference text default null
+  p_reference text default null,
+  p_expected_category_id uuid default null
 )
 returns public.registrations
 language plpgsql
@@ -346,6 +360,12 @@ begin
     raise exception 'The race kit was already claimed, so the payment cannot be undone.';
   end if;
 
+  if p_payment_status = 'paid'
+     and p_expected_category_id is not null
+     and p_expected_category_id <> v_registration.category_id then
+    raise exception 'The runner changed category. Reload the page and check the amount.';
+  end if;
+
   select registration_deadline into v_deadline from public.events where id = v_registration.event_id;
 
   update public.registrations
@@ -356,10 +376,11 @@ begin
       paid_amount = case when p_payment_status = 'paid'
         then (select fee from public.event_categories where id = v_registration.category_id) end,
       payment_reference = case when p_payment_status = 'paid' then nullif(btrim(p_reference), '') end,
-      -- Undoing a payment gives the runner a due date again if they had none.
+      -- Undoing a payment gives the runner a fresh 3 days (never past the
+      -- deadline); the old date is usually already past.
       payment_due_at = case
         when p_payment_status = 'unpaid'
-          then coalesce(payment_due_at, least(now() + interval '3 days', v_deadline))
+          then least(now() + interval '3 days', v_deadline)
         else payment_due_at
       end
   where id = p_registration_id
@@ -854,6 +875,19 @@ begin
     raise exception 'You have a paid registration for an upcoming race, so your account cannot be deleted yet. Ask the organizer, or try again after the race.';
   end if;
 
+  -- Bib numbers are the highest bib + 1: deleting the last runner's
+  -- registration would hand the same bib to the next runner.
+  if exists (
+    select 1
+    from public.registrations r
+    join public.events e on e.id = r.event_id
+    where r.user_id = v_user_id
+      and r.status = 'registered'
+      and e.status in ('published', 'closed')
+  ) then
+    raise exception 'You are registered for an upcoming race, so your account cannot be deleted yet. Cancel the registration first, or try again after the race.';
+  end if;
+
   delete from public.events where organizer_id = v_user_id;
 
   -- Deleting the login cascades to the profile, then registrations, then results.
@@ -862,13 +896,152 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
+-- draw_prize: the organizer draws the winner of one raffle prize on race day.
+-- The pick happens here, not in the app, so it cannot be steered.
+--   - the event must be closed or completed, and the race must have started
+--   - eligible: checked in (Scan > Race-day check-in), not unpaid, not
+--     cancelled, not the organizer, not already a winner, not skipped before
+--   - one prize per runner
+-- p_redraw = true replaces the current winner (for example a no-show). That
+-- runner is skipped for every prize of this event from then on. A claimed
+-- prize cannot be redrawn.
+-- ---------------------------------------------------------------------------
+create or replace function public.draw_prize(
+  p_prize_id uuid,
+  p_redraw boolean default false
+)
+returns public.event_prizes
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_prize public.event_prizes;
+  v_event public.events;
+  v_winner uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'Please log in first.';
+  end if;
+
+  select * into v_prize from public.event_prizes where id = p_prize_id;
+  if not found or not public.owns_event(v_prize.event_id) then
+    raise exception 'Prize not found.';
+  end if;
+
+  -- Lock the event, then the prize (same order as the other functions).
+  select * into v_event from public.events where id = v_prize.event_id for update;
+  select * into v_prize from public.event_prizes where id = p_prize_id for update;
+  if not found then
+    raise exception 'Prize not found.';
+  end if;
+
+  if v_event.status not in ('closed', 'completed') then
+    raise exception 'Close registration first, then draw on race day.';
+  end if;
+
+  if now() < v_event.start_at then
+    raise exception 'Drawing opens when the race starts.';
+  end if;
+
+  -- Checked first: a winner who deleted their account leaves claimed_at behind.
+  if v_prize.claimed_at is not null then
+    raise exception 'The winner already claimed this prize, so it cannot be drawn again.';
+  end if;
+
+  if v_prize.winner_registration_id is not null and not coalesce(p_redraw, false) then
+    raise exception 'This prize was already drawn.';
+  end if;
+
+  select r.id into v_winner
+  from public.registrations r
+  where r.event_id = v_event.id
+    and r.status = 'registered'
+    and r.checked_in_at is not null
+    and r.payment_status <> 'unpaid'
+    and r.user_id <> v_event.organizer_id
+    and r.id is distinct from v_prize.winner_registration_id
+    and not exists (
+      select 1 from public.event_prizes w where w.winner_registration_id = r.id
+    )
+    and not exists (
+      select 1 from public.event_prizes s
+      where s.event_id = v_event.id and r.id = any (s.skipped_registration_ids)
+    )
+  order by gen_random_uuid()
+  limit 1;
+
+  if v_winner is null then
+    raise exception 'Nobody can win this prize right now. Runners must be checked in (Scan, then Race-day check-in) and must not have won or been skipped already.';
+  end if;
+
+  update public.event_prizes
+  set winner_registration_id = v_winner,
+      claimed_at = null,
+      skipped_registration_ids = case
+        when v_prize.winner_registration_id is not null
+          then array_append(skipped_registration_ids, v_prize.winner_registration_id)
+        else skipped_registration_ids
+      end
+  where id = v_prize.id
+  returning * into v_prize;
+
+  return v_prize;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- set_prize_claimed: the organizer records that the winner took the prize
+-- (or undoes it). The prize must have a winner.
+-- ---------------------------------------------------------------------------
+create or replace function public.set_prize_claimed(
+  p_prize_id uuid,
+  p_claimed boolean
+)
+returns public.event_prizes
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_prize public.event_prizes;
+begin
+  if auth.uid() is null then
+    raise exception 'Please log in first.';
+  end if;
+
+  if p_claimed is null then
+    raise exception 'Say whether the prize was claimed.';
+  end if;
+
+  select * into v_prize from public.event_prizes where id = p_prize_id for update;
+  if not found or not public.owns_event(v_prize.event_id) then
+    raise exception 'Prize not found.';
+  end if;
+
+  if v_prize.winner_registration_id is null then
+    raise exception 'This prize has no winner yet.';
+  end if;
+
+  update public.event_prizes
+  set claimed_at = case when p_claimed then coalesce(claimed_at, now()) end
+  where id = p_prize_id
+  returning * into v_prize;
+
+  return v_prize;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
 -- Only signed-in users may call these functions.
 -- ---------------------------------------------------------------------------
 revoke execute on function
+  public.draw_prize(uuid, boolean),
+  public.set_prize_claimed(uuid, boolean),
   public.register_for_event(uuid, text),
   public.update_registration(uuid, uuid, text),
   public.cancel_registration(uuid),
-  public.set_payment_status(uuid, text, text),
+  public.set_payment_status(uuid, text, text, uuid),
   public.release_unpaid_registration(uuid),
   public.release_overdue_registrations(uuid),
   public.organizer_cancel_registration(uuid),
@@ -880,10 +1053,12 @@ revoke execute on function
 from public, anon;
 
 grant execute on function
+  public.draw_prize(uuid, boolean),
+  public.set_prize_claimed(uuid, boolean),
   public.register_for_event(uuid, text),
   public.update_registration(uuid, uuid, text),
   public.cancel_registration(uuid),
-  public.set_payment_status(uuid, text, text),
+  public.set_payment_status(uuid, text, text, uuid),
   public.release_unpaid_registration(uuid),
   public.release_overdue_registrations(uuid),
   public.organizer_cancel_registration(uuid),

@@ -100,7 +100,7 @@ export default function ParticipantScreen() {
         message: `Confirm you received ${formatMoney(category.fee)} for bib ${formatBib(participant.bib_number)}.`,
         confirmLabel: 'Mark as paid',
       },
-      () => setPaymentStatus(participant.id, 'paid', reference.trim()),
+      () => setPaymentStatus(participant.id, 'paid', reference.trim(), participant.category_id),
       'Marked as paid. The runner now sees "Paid" on their slip.'
     );
 
@@ -109,7 +109,8 @@ export default function ParticipantScreen() {
       'unpaid',
       {
         title: 'Undo this payment?',
-        message: 'Use this only if it was marked paid by mistake. The registration goes back to unpaid.',
+        message:
+          'Use this if it was marked paid by mistake, or so the runner can switch to a category with a different fee. The registration goes back to unpaid, due in 3 days (never after the registration deadline).',
         confirmLabel: 'Undo payment',
         destructive: true,
       },
@@ -198,16 +199,6 @@ export default function ParticipantScreen() {
             <Detail label="Amount paid" value={formatMoney(participant.paid_amount)} />
             <Detail label="Paid on" value={formatDateTime(participant.paid_at)} />
             <Detail label="Reference" value={participant.payment_reference || '—'} />
-            {Number(participant.paid_amount) !== Number(category.fee) ? (
-              <Notice
-                type="warning"
-                message={
-                  Number(category.fee) > Number(participant.paid_amount)
-                    ? `The runner changed to a category that costs ${formatMoney(category.fee)}, so ${formatMoney(category.fee - participant.paid_amount)} is still to be settled.`
-                    : `The runner changed to a category that costs ${formatMoney(category.fee)}, so ${formatMoney(participant.paid_amount - category.fee)} was paid above its fee.`
-                }
-              />
-            ) : null}
             {active && !participant.kit_claimed_at ? (
               <Button
                 title="Undo payment"

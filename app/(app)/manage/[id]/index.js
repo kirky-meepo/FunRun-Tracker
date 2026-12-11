@@ -15,6 +15,7 @@ import {
   CalendarClock,
   CalendarDays,
   Flag,
+  Gift,
   Lock,
   LockOpen,
   MapPin,
@@ -28,6 +29,7 @@ import {
 import InfoRow from '../../../../components/InfoRow';
 import Notice from '../../../../components/Notice';
 import Screen from '../../../../components/Screen';
+import ShirtCounts from '../../../../components/ShirtCounts';
 import SlotsBar from '../../../../components/SlotsBar';
 import { ErrorView, LoadingView } from '../../../../components/StateViews';
 import StatTile from '../../../../components/StatTile';
@@ -244,6 +246,17 @@ export default function ManageEventScreen() {
             </Card>
           ) : null}
 
+          {event.status !== 'cancelled' ? (
+            <Card title="Prizes">
+              <Button
+                title="Prizes and raffle"
+                icon={Gift}
+                variant="secondary"
+                onPress={() => router.push(`/manage/${event.id}/prizes`)}
+              />
+            </Card>
+          ) : null}
+
           <Card title="Details">
             <InfoRow icon={CalendarDays} text={formatDateTime(event.start_at)} />
             <InfoRow icon={MapPin} text={event.venue_name} subtext={event.venue_address} />
@@ -281,6 +294,8 @@ export default function ManageEventScreen() {
               </View>
             ))}
           </Card>
+
+          {active.length > 0 ? <ShirtCounts categories={categories} participants={participants} /> : null}
         </View>
 
         <View style={styles.sideColumn}>

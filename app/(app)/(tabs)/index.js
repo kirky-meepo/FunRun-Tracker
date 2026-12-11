@@ -1,6 +1,5 @@
 // Events tab (runners, FR-03): published events that have not started yet.
 import { useRouter } from 'expo-router';
-import { useCallback } from 'react';
 import Button from '../../../components/Button';
 import EventCard from '../../../components/EventCard';
 import Grid from '../../../components/Grid';
