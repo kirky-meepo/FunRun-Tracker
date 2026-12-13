@@ -123,7 +123,7 @@ Supabase Auth settings used by the app:
 | `demo.runner1..6@example.com` | runner | Sample runners |
 | `test.organizer1..2@example.com`, `test.runner1..3@example.com` | both | Database tests only |
 
-Demo events (dates relative to the seed run): Rizal Park Sunrise Run (open, 10 days away), Quezon City Night Run (open, 30 days away), Marikina River Fun Run (finished, results published, with a 5K tie and a 10K DNF), Bonifacio Day Run (draft). The two open events also get sample raffle prizes.
+Demo events (dates relative to the seed run): Cebu SRP Sunrise Run (open, 10 days away), Cebu Business Park Night Run (open, 30 days away), Mactan Newtown Fun Run (finished, results published, with a 5K tie and a 10K DNF), Plaza Independencia Day Run (draft). The two open events also get sample raffle prizes.
 
 `npm run test:db` should end with `fail 0`; run `clear_test_data.sql` afterward.
 

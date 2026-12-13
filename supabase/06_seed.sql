@@ -4,13 +4,13 @@
 -- copy of the demo events.
 --
 -- What it adds (organizer: demo.organizer@example.com):
---   1. Rizal Park Sunrise Run   published, 10 days away (weather forecast shows),
+--   1. Cebu SRP Sunrise Run   published, 10 days away (weather forecast shows),
 --                               three registrations to mark paid and scan
---   2. Quezon City Night Run    published, 30 days away (beyond the 16-day
+--   2. Cebu Business Park Night Run    published, 30 days away (beyond the 16-day
 --                               forecast, so the app shows the fallback, TC-06)
---   3. Marikina River Fun Run   completed two weeks ago, results published:
+--   3. Mactan Newtown Fun Run   completed two weeks ago, results published:
 --                               5K with two tied times, 10K with one DNF
---   4. Bonifacio Day Run        draft, to show publishing and deleting a draft
+--   4. Plaza Independencia Day Run        draft, to show publishing and deleting a draft
 --   5. Raffle prizes            the first two events get 9 sample prizes each
 -- Dates are relative to when this file runs (Philippine time).
 
@@ -55,13 +55,13 @@ begin
 
   -- Checked by name, so it also works after the demo events were given to
   -- another organizer (supabase/make_organizer.sql).
-  if exists (select 1 from public.events where name = 'Rizal Park Sunrise Run') then
+  if exists (select 1 from public.events where name = 'Cebu SRP Sunrise Run') then
     raise notice 'The demo events already exist, so no events were added.';
     return;
   end if;
 
   -- -------------------------------------------------------------------------
-  -- 1. Rizal Park Sunrise Run: within the 16-day weather forecast range.
+  -- 1. Cebu SRP Sunrise Run: within the 16-day weather forecast range.
   -- -------------------------------------------------------------------------
   v_start := (v_today + 10 + time '05:30') at time zone 'Asia/Manila';
 
@@ -71,12 +71,12 @@ begin
   )
   values (
     v_organizer,
-    'Rizal Park Sunrise Run',
-    'An early-morning run around Rizal Park. Race kits include a shirt and a bib.',
+    'Cebu SRP Sunrise Run',
+    'An early-morning run along the South Road Properties seaside. Race kits include a shirt and a bib.',
     v_start,
-    'Rizal Park',
-    'Roxas Boulevard, Ermita, Manila',
-    14.5826, 120.9787,
+    'South Road Properties',
+    'Cebu South Coastal Road, Cebu City',
+    10.2713, 123.8651,
     v_start - interval '3 days',
     'published'
   )
@@ -99,7 +99,7 @@ begin
     (v_runners[3], v_event, v_3k, 'L', 3, 'not_required', null, null, null, null);
 
   -- -------------------------------------------------------------------------
-  -- 2. Quezon City Night Run: beyond the 16-day forecast range.
+  -- 2. Cebu Business Park Night Run: beyond the 16-day forecast range.
   -- -------------------------------------------------------------------------
   v_start := (v_today + 30 + time '18:00') at time zone 'Asia/Manila';
 
@@ -109,12 +109,12 @@ begin
   )
   values (
     v_organizer,
-    'Quezon City Night Run',
-    'An evening run around the Quezon Memorial Circle.',
+    'Cebu Business Park Night Run',
+    'An evening run around the Cebu Business Park.',
     v_start,
-    'Quezon Memorial Circle',
-    'Elliptical Road, Diliman, Quezon City',
-    14.6516, 121.0493,
+    'Cebu Business Park',
+    'Cardinal Rosales Avenue, Cebu City',
+    10.3181, 123.9054,
     v_start - interval '5 days',
     'published'
   )
@@ -126,7 +126,7 @@ begin
     (v_event, '10K', 10, 100, 650);
 
   -- -------------------------------------------------------------------------
-  -- 3. Marikina River Fun Run: finished two weeks ago, results published.
+  -- 3. Mactan Newtown Fun Run: finished two weeks ago, results published.
   --    Inserted as published, then completed, because categories of a
   --    completed event cannot be added (02_triggers.sql).
   -- -------------------------------------------------------------------------
@@ -138,12 +138,12 @@ begin
   )
   values (
     v_organizer,
-    'Marikina River Fun Run',
-    'A flat route along the Marikina River Park.',
+    'Mactan Newtown Fun Run',
+    'A flat route along the Mactan Newtown seaside.',
     v_start,
-    'Marikina River Park',
-    'Sumulong Highway, Marikina City',
-    14.6331, 121.0950,
+    'Mactan Newtown',
+    'Punta Engano Road, Lapu-Lapu City',
+    10.3274, 124.0128,
     v_start - interval '3 days',
     'published'
   )
@@ -195,7 +195,7 @@ begin
   where id = v_event;
 
   -- -------------------------------------------------------------------------
-  -- 4. Bonifacio Day Run: a draft, visible only to the demo organizer.
+  -- 4. Plaza Independencia Day Run: a draft, visible only to the demo organizer.
   -- -------------------------------------------------------------------------
   v_start := (v_today + 45 + time '05:30') at time zone 'Asia/Manila';
 
@@ -205,12 +205,12 @@ begin
   )
   values (
     v_organizer,
-    'Bonifacio Day Run',
+    'Plaza Independencia Day Run',
     'Draft: not visible to runners until it is published.',
     v_start,
-    'Bonifacio Global City',
-    '5th Avenue, Taguig City',
-    14.5509, 121.0503,
+    'Plaza Independencia',
+    'Pier Area, Cebu City',
+    10.2925, 123.9058,
     v_start - interval '7 days'
   )
   returning id into v_event;
@@ -235,7 +235,7 @@ declare
 begin
   for v_event in
     select id, organizer_id from public.events
-    where name in ('Rizal Park Sunrise Run', 'Quezon City Night Run')
+    where name in ('Cebu SRP Sunrise Run', 'Cebu Business Park Night Run')
   loop
     -- Prizes are optional: a failure here must not undo the rest of the seed.
     begin

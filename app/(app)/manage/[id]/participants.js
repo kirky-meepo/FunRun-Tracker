@@ -192,8 +192,12 @@ export default function ParticipantsScreen() {
         {team ? (
           <Notice
             type="info"
-            title={`Team ${team.name}`}
-            message={`${plural(team.members.length, 'runner')}, ${team.unpaid.length} unpaid (${formatMoney(team.unpaidTotal)}).`}
+            title={team.name}
+            message={
+              team.unpaid.length === 0
+                ? `${plural(team.members.length, 'runner')}, all paid.`
+                : `${plural(team.members.length, 'runner')}, ${team.unpaid.length} unpaid (${formatMoney(team.unpaidTotal)}).`
+            }
           >
             {canMarkTeam ? (
               <Button

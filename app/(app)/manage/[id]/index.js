@@ -220,7 +220,7 @@ export default function ManageEventScreen() {
 
       <View style={styles.stats}>
         <StatTile label="Registered" value={registered} sub={`of ${plural(slotLimit, 'slot')}`} />
-        <StatTile label="Slots left" value={slotsLeft} sub={plural(categories.length, 'category')} />
+        <StatTile label="Slots left" value={slotsLeft} sub={plural(categories.length, 'category', 'categories')} />
       </View>
 
       <View style={styles.columns}>

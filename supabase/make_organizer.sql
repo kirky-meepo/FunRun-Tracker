@@ -7,8 +7,8 @@ update public.profiles
 set role = 'organizer'
 where id = (select id from auth.users where email = 'organizer@example.com');  -- <- change this email
 
--- Optional: give that account the demo events (Rizal Park, Quezon City,
--- Marikina, Bonifacio draft), so it can see their runners and payments right
+-- Optional: give that account the demo events (SRP, Business Park,
+-- Mactan Newtown, Plaza Independencia draft), so it can see their runners and payments right
 -- away. To use it, remove the two dashes at the start of the next three lines
 -- and change the email the same way.
 -- update public.events
