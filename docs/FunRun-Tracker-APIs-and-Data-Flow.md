@@ -17,18 +17,21 @@ It also uses device features (the camera to scan QR codes and on-device storage 
 | API | Provider | Type | Used for | Where in the code |
 | --- | --- | --- | --- | --- |
 | Auth API | Supabase | REST (JSON) | Sign up, log in, sessions, password reset, change password | `lib/auth.js` |
-| Data API (PostgREST) | Supabase | REST (JSON) | Reading tables and views; calling database functions (RPC) | `lib/events.js`, `lib/registrations.js`, `lib/participants.js`, `lib/results.js`, `lib/prizes.js`, `lib/scan.js`, `lib/accounts.js`, `lib/overview.js` |
+| Data API (PostgREST) | Supabase | REST (JSON) | Reading tables and views; calling database functions (RPC) | `lib/events.js`, `lib/registrations.js`, `lib/participants.js`, `lib/results.js`, `lib/prizes.js`, `lib/waitlist.js`, `lib/announcements.js`, `lib/scan.js`, `lib/accounts.js`, `lib/overview.js` |
 | Static Maps API | Geoapify | REST (returns a PNG image) | Venue map with a pin; race route drawn on a map | `lib/maps.js` (`staticMapUrl`, `routeMapUrl`), `components/MapImage.js` |
 | Routing API | Geoapify | REST (GeoJSON) | Walking path and distance through the route's stops | `lib/maps.js` (`calculateRoute`) |
-| Address Autocomplete API | Geoapify | REST (JSON) | "Find the venue" search in the event form (Philippines only) | `lib/maps.js` (`searchPlaces`), `components/PlaceSearch.js` |
+| Address Autocomplete API | Geoapify | REST (JSON) | "Find the venue" search in the event form, and the finish line, station, and route-stop searches (Cebu only) | `lib/maps.js` (`searchPlaces`), `components/PlaceSearch.js` |
 | Forecast API | Open-Meteo | REST (JSON, no key) | Hourly weather at the venue for the race start time | `lib/weather.js`, `lib/forecastCache.js`, `components/WeatherCard.js` |
 | SMTP (Gmail) | Google, through Supabase | Email | Sending the 6-digit password reset code | Supabase Auth settings (no app code) |
 | Google Maps URL | Google | Link (no data returned) | "Open in Maps" button opens directions in Google Maps | `lib/maps.js` (`mapsLink`) |
+| Google Calendar URL | Google | Link (no data returned) | "Add to calendar" button opens Google Calendar's event page with the race filled in (no API call, no API key) | `lib/calendar.js` (`googleCalendarUrl`) |
 | Camera | Device (expo-camera) | Device API | Scanning runners' QR tickets on the organizer's phone | `components/TicketScanner.js` |
 | Local storage | Device (AsyncStorage / localStorage) | Device API | Keeping the login session and the offline copy of tickets | `lib/supabase.js`, `lib/tickets.js` |
 | QR generation | Library (react-native-qrcode-svg) | On-device, no network | Drawing the QR code on the ticket | `components/QrTicket.js` |
 
 **Weather forecast.** The event pages ask Open-Meteo for the hourly forecast at the venue's stored coordinates and show the hour closest to the race start: temperature, chance of rain, conditions, and a short hydration tip. The API needs no key. It covers the next 16 days, so for a race further away the app makes no request and shows "Forecast not available yet" with the date to check again (TC-06). If a request fails or takes more than 8 seconds, the card shows the last forecast saved on the device with its "last updated" time, or a message with a Try again button.
+
+**Add to calendar.** The button on the event page opens `https://calendar.google.com/calendar/render?action=TEMPLATE` with four parameters: `text` (the event name), `dates` (the start time and 3 hours later, because events have no end time), `details` (the description and a link back to the event page), and `location` (the venue name and address). It is only a link, like Open in Maps: the app makes no API call, needs no API key, and gets no data back. Google Calendar opens with the race filled in, and the runner saves it there with their own Google account.
 
 ## 3. Architecture
 
@@ -139,22 +142,25 @@ sequenceDiagram
 
 `category_slots` is a **view**: it counts registrations for every category without exposing who registered, so runners can see "45 slots left" without seeing other runners' data.
 
+The search box and the distance and free filters on the Events tab work on the list the app already loaded (`lib/eventFilter.js`); they make no extra request.
+
 ### 5.3 Registering for an event
 
-The runner picks a category and shirt size. The app makes one call:
+The runner picks a category and shirt size and ticks the waiver. The app makes one call:
 
 ```
 POST /rest/v1/rpc/register_for_event
-{ "p_category_id": "<category uuid>", "p_shirt_size": "M" }
+{ "p_category_id": "<category uuid>", "p_shirt_size": "M", "p_waiver_accepted": true }
 ```
 
 Inside the database, `register_for_event` runs as one transaction:
 
-1. Locks the event row (so two runners cannot take the last slot at the same time, TC-11).
-2. Checks: the event is published, the deadline has not passed, the category has slots left, the runner is not already registered, and the profile is complete (name, mobile number, emergency contact).
-3. Assigns the next **bib number** for the event and a random **ticket token** (UUID).
-4. Sets the payment status: `not_required` for free categories; otherwise `unpaid`, with a payment due date (3 days, never after the deadline).
-5. Returns the new registration row.
+1. Refuses unless `p_waiver_accepted` is true ("Please accept the waiver to register.").
+2. Locks the event row (so two runners cannot take the last slot at the same time, TC-11).
+3. Checks: the event is published, the deadline has not passed, the profile is complete (name, mobile number, emergency contact), the runner is not already registered and has not registered for this event 3 times already, and the category has slots left.
+4. Assigns the next **bib number** for the event and a random **ticket token** (UUID).
+5. Sets the payment status: `not_required` for free categories; otherwise `unpaid`, with a payment due date (3 days, never after the deadline). Saves the time of the waiver tick in `waiver_accepted_at`.
+6. Returns the new registration row. A trigger then removes the runner's waitlist entries for that event.
 
 If any check fails, it raises a readable message (for example "This category is full."), which the app shows as is. The app then opens the registration page with the slip and the QR ticket.
 
@@ -166,11 +172,11 @@ sequenceDiagram
     participant App
     participant API as Supabase Data API
     participant DB as PostgreSQL
-    Runner->>App: choose 5K, shirt M, Confirm
+    Runner->>App: choose 5K, shirt M, tick waiver, Confirm
     App->>API: POST /rpc/register_for_event
-    API->>DB: register_for_event(category, size)
-    DB->>DB: lock event, check deadline, slots,<br/>duplicates, profile
-    DB->>DB: insert registration: bib 001, ticket token,<br/>unpaid, pay by date
+    API->>DB: register_for_event(category, size, waiver)
+    DB->>DB: check waiver, lock event, check deadline,<br/>slots, duplicates, profile
+    DB->>DB: insert registration: bib 001, ticket token,<br/>unpaid, pay by date, waiver time
     DB-->>App: registration row
     App-->>Runner: "You're registered!" + slip + QR ticket
 ```
@@ -227,6 +233,8 @@ sequenceDiagram
 
 - `save_result` only works after registration is closed or the race is finished, and only for active registrations (by bib number). Status can be finished (with a time), DNF, or DNS.
 - `leaderboard` is a **view** that ranks finishers per category (equal times share a rank, TC-17), puts DNF and DNS last, and shows **nothing until the organizer publishes** (TC-09). It exposes only category, rank, bib, name, time, and status.
+- While the leaderboard screen is open, the app asks for the view again every 15 seconds, so new results appear by themselves. This is polling: the view cannot be watched with Realtime.
+- Personal bests and the finish certificate use the same view. The app reads the runner's own registrations in published races, then `GET /rest/v1/leaderboard?event_id=in.(...)&bib_number=in.(...)&result_status=eq.finished`, and keeps the rows whose event and bib match. The fastest time per distance is worked out in the app (`lib/records.js`).
 
 ```mermaid
 sequenceDiagram
@@ -253,9 +261,10 @@ sequenceDiagram
     participant App
     participant GA as Geoapify
     participant DB as Supabase
-    Org->>App: types "Rizal Park" in Find the venue
-    App->>GA: GET /v1/geocode/autocomplete?text=Rizal Park&filter=countrycode:ph&limit=6
-    GA-->>App: up to 6 places (name, address, lat, lon)
+    Org->>App: types "Fuente Osmena" in Find the venue
+    App->>GA: GET /v1/geocode/autocomplete?text=Fuente Osmena&filter=rect:123.2,9.4,124.6,11.4&limit=12
+    GA-->>App: up to 12 places (name, address, lat, lon, province)
+    App->>App: drop Negros, Bohol, Siquijor, Leyte, Biliran places, keep 6
     Org->>App: picks a place
     App->>DB: save event with venue name, address, latitude, longitude
     Org->>App: adds route stops, Show the route
@@ -266,9 +275,9 @@ sequenceDiagram
     GA-->>App: PNG map with the route drawn
 ```
 
-- **Address Autocomplete** runs 400 ms after the organizer stops typing (3+ letters), limited to the Philippines. Picking a place fills in the venue name, address, and coordinates.
+- **Address Autocomplete** runs 400 ms after the organizer stops typing (3+ letters), limited to Cebu. The request carries a `rect` filter (`west,south,east,north`), a box around Cebu province, and asks for 12 results. The box is not an exact border and also covers parts of the neighbouring provinces, so the app drops every result whose state, county, or address names Negros, Bohol, Siquijor, Leyte, or Biliran and shows up to 6 of the rest. Picking a place fills in the venue name, address, and coordinates. The finish line, station, and route-stop searches use the same call (`lib/cebu.js`, `lib/maps.js`).
 - **Routing** returns the walking path along real roads. The app keeps up to 300 points and the distance, and warns if the route is more than 15% off the category distance (for example a "5K" that measures 3.2 km).
-- **Static Maps** returns an image. The app builds the image URL (venue pin, or route line with start and finish markers) and displays it; event cards, the event page, and the form preview all use it. Without a key or if the image fails, a placeholder with the venue name is shown.
+- **Static Maps** returns an image. The app builds the image URL (venue pin, or route line with start and finish markers; a lettered F pin for the finish line and small lettered pins for the stations are added when the event has them) and displays it; event cards, the event page, and the form preview all use it. Without a key or if the image fails, a placeholder with the venue name is shown.
 - The **Open in Maps** button opens `https://www.google.com/maps/search/?api=1&query=<lat>,<lon>`, which launches Google Maps on a phone or the website on a PC.
 
 ### 5.9 Forgot password (email code)
@@ -312,6 +321,7 @@ The same response is shown whether or not the email has an account, so the featu
 - Eligible runners: checked in (**Scan**, then **Race-day check-in**), not unpaid, not cancelled, not the organizer, not already a winner, not skipped by an earlier redraw. A redraw skips the replaced winner for every prize of the event.
 - `prize_board` shows the prize list to every signed-in user (drafts only to their organizer) and fills in the winner's bib and name after the draw. `is_mine` marks the caller's own win; the winning registration id is shown to the organizer only.
 - The prize request is optional on the runner pages: when it fails, the event and registration pages still show.
+- The runners' Prizes tab reads `GET /rest/v1/events?status=in.(published,closed,completed)&start_at=gte.<60 days ago>` and then `prize_board` for those events (paged past 1000 rows). Events without prizes are left out.
 
 ```mermaid
 sequenceDiagram
@@ -331,20 +341,42 @@ sequenceDiagram
     App-->>Runner: "You won!"
 ```
 
+### 5.12 Waitlist, team name, and announcements
+
+| Step | Who | API call |
+| --- | --- | --- |
+| Join the waitlist of a full category | Runner | `POST /rpc/join_waitlist` `{ p_category_id }` |
+| Leave it | Runner | `POST /rpc/leave_waitlist` `{ p_category_id }` |
+| Read own places, queue position, and slots left | Runner | `POST /rpc/my_waitlist` |
+| Set or clear the team name | Runner | `POST /rpc/set_team_name` `{ p_registration_id, p_team_name }` |
+| Read announcements | Organizer, runner with an active registration | `GET /rest/v1/announcements?event_id=eq.<uuid>&order=created_at.desc&limit=20` |
+| Post an announcement | Organizer | `POST /rest/v1/announcements` `{ event_id, body }` |
+| Delete an announcement | Organizer | `DELETE /rest/v1/announcements?id=eq.<uuid>` |
+
+- The waitlist is a queue to notify, nothing more. No slot is reserved and there is no timer. `my_waitlist` returns `slots_left`; when it is above 0 the event page and the My runs tab tell the runner that a slot is open, and whoever registers first gets it.
+- `join_waitlist` locks the event row like `register_for_event`. It refuses organizers, events that are not open for registration (published and before the deadline), runners already registered for the event, categories that still have a free slot, and categories whose queue already holds 100 runners. Joining twice keeps the first place.
+- A trigger removes a runner's entries for an event when they register for it. The `waitlist_entries` table has no write grant, so the app cannot add or remove rows itself.
+- The team name is saved by `set_team_name` only, on the runner's own active registration while the event is published or closed. The organizer's participant list already holds `team_name` from the registrations query, so searching by team and the team card need no extra request. **Mark team paid** is one `set_payment_status` call per unpaid member, sent one after the other, each with that runner's own category id, so the same checks apply as for a single payment.
+- Announcements are plain table rows: row-level security lets the organizer of the event insert and delete them, and lets the organizer and runners with a `registered` registration for that event read them. Nothing is sent to phones; runners see them on their registration page when they open the app.
+
 ## 6. Database quick reference
 
 | Kind | Name | Purpose |
 | --- | --- | --- |
 | Table | `profiles` | Name, mobile number, emergency contact, role (runner or organizer) |
-| Table | `events` | Event details, venue and coordinates, deadline, status, results published |
+| Table | `events` | Event details, venue and coordinates, finish line, stations (JSON), payment instructions, race-day info, deadline, status, results published |
 | Table | `event_categories` | Distance, slot limit, fee, route (JSON) |
-| Table | `registrations` | Runner, category, shirt, bib, ticket token, status, payment, kit claim, check-in |
+| Table | `registrations` | Runner, category, shirt, bib, ticket token, status, payment, kit claim, check-in, team name, waiver time |
 | Table | `results` | Finish time and status per registration |
 | Table | `event_prizes` | Raffle prizes, winner, claim time (organizer only) |
+| Table | `waitlist_entries` | A runner waiting for a slot in a full category (read only through the API) |
+| Table | `announcements` | Messages the organizer posts to the runners of an event |
 | View | `category_slots` | Slots left per category (no runner details) |
 | View | `leaderboard` | Ranked published results (no contact details) |
 | View | `prize_board` | Prize list for everyone; winner bib and name after the draw |
-| Function | `register_for_event`, `update_registration`, `cancel_registration` | Runner registration changes |
+| Function | `register_for_event`, `update_registration`, `cancel_registration` | Runner registration changes (registering needs the waiver) |
+| Function | `set_team_name` | Team name on the runner's own registration |
+| Function | `join_waitlist`, `leave_waitlist`, `my_waitlist` | Waitlist for full categories |
 | Function | `set_payment_status`, `release_unpaid_registration`, `release_overdue_registrations`, `organizer_cancel_registration` | Payments, releasing unpaid slots, removing a registration before the race |
 | Function | `scan_ticket` | Kit claim and check-in |
 | Function | `save_result`, `publish_results` | Results |

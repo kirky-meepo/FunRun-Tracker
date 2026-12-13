@@ -110,6 +110,7 @@ function register(runner, categoryId, shirtSize = 'M') {
   return runner.client.rpc('register_for_event', {
     p_category_id: categoryId,
     p_shirt_size: shirtSize,
+    p_waiver_accepted: true,
   });
 }
 
@@ -832,6 +833,167 @@ test('Extra (account deletion): a paid registration for an upcoming race blocks 
     password,
   });
   assert.ok(login.error, 'the deleted account can no longer log in');
+});
+
+test('Extra (event details): finish line, stations, payment and race-day texts are saved and checked', async () => {
+  const { event } = await createEvent(organizer1, {
+    name: 'Event details',
+    categories: [{ name: '5K', fee: 300 }],
+  });
+  const update = (fields) => organizer1.client.from('events').update(fields).eq('id', event.id).select().single();
+
+  const saved = expectOk(
+    await update({
+      finish_name: 'Finish arch',
+      finish_address: 'Rizal Park',
+      finish_latitude: 14.58,
+      finish_longitude: 120.98,
+      stations: [{ type: 'water', latitude: 14.58, longitude: 120.98, name: 'Km 2' }],
+      payment_instructions: 'GCash 0917 000 0000, pay before the deadline',
+      race_day_info: 'Parking at gate 2',
+    })
+  );
+  assert.equal(saved.stations.length, 1);
+  assert.equal(saved.finish_name, 'Finish arch');
+
+  // A finish line needs a name and both coordinates together.
+  expectError(await update({ finish_name: null, finish_latitude: 14.6, finish_longitude: 121 }), /events_finish_complete/);
+  expectError(await update({ finish_latitude: 14.6, finish_longitude: null }), /events_finish_complete/);
+  // Stations need a known type and numeric coordinates, and at most 20.
+  expectError(await update({ stations: [{ type: 'bar', latitude: 1, longitude: 1 }] }), /events_stations_valid/);
+  expectError(await update({ stations: [{ type: 'water', latitude: '1', longitude: 1 }] }), /events_stations_valid/);
+  const tooMany = Array.from({ length: 21 }, () => ({ type: 'aid', latitude: 1, longitude: 1 }));
+  expectError(await update({ stations: tooMany }), /events_stations_valid/);
+  expectError(await update({ payment_instructions: 'x'.repeat(501) }), /events_extra_text_length/);
+  expectError(await update({ race_day_info: 'x'.repeat(1001) }), /events_extra_text_length/);
+
+  // Runners and other organizers cannot change them (no row is updated).
+  for (const user of [runner1, organizer2]) {
+    const rows = expectOk(
+      await user.client.from('events').update({ race_day_info: 'Changed' }).eq('id', event.id).select()
+    );
+    assert.equal(rows.length, 0);
+  }
+});
+
+test('Extra (waitlist): a runner queues for a full category, sees the slot open, and leaves the queue by registering', async () => {
+  const { categories } = await createEvent(organizer1, {
+    name: 'Waitlist',
+    categories: [{ name: '5K', slots: 1 }, { name: '10K', slots: 5 }],
+  });
+  const categoryId = categories['5K'].id;
+  const join = (user, id = categoryId) => user.client.rpc('join_waitlist', { p_category_id: id });
+  const mine = async (user) =>
+    expectOk(await user.client.rpc('my_waitlist')).filter((row) => row.category_id === categoryId);
+
+  // A category with open slots has nothing to wait for.
+  expectError(await join(runner1, categories['10K'].id), /still has open slots/);
+
+  const first = expectOk(await register(runner1, categoryId)); // fills the 5K
+  expectError(await join(runner1), /already registered/);
+  expectError(await join(organizer1), /Organizer accounts cannot/);
+
+  const entry = expectOk(await join(runner2));
+  assert.equal(expectOk(await join(runner2)).id, entry.id, 'joining twice keeps one place in line');
+  expectOk(await join(runner3));
+  const [place] = await mine(runner3);
+  assert.equal(Number(place.queue_position), 2);
+  assert.equal(place.slots_left, 0);
+
+  // No direct writes; runners read only their own entries; the organizer reads the queue.
+  expectError(
+    await runner2.client.from('waitlist_entries').insert({ category_id: categoryId, user_id: runner2.id }),
+    /permission denied/i
+  );
+  const own = expectOk(await runner2.client.from('waitlist_entries').select('*')).filter(
+    (row) => row.category_id === categoryId
+  );
+  assert.equal(own.length, 1);
+  const queue = (user) => user.client.from('waitlist_entries').select('*').eq('category_id', categoryId);
+  assert.equal(expectOk(await queue(organizer1)).length, 2);
+  assert.equal(expectOk(await queue(organizer2)).length, 0);
+
+  // The first runner cancels: the slot opens for the queue.
+  expectOk(await cancel(runner1, first.id));
+  const [open] = await mine(runner2);
+  assert.equal(open.slots_left, 1);
+
+  // Registering removes the runner from the queue, and the next runner moves up.
+  expectOk(await register(runner2, categoryId));
+  assert.equal((await mine(runner2)).length, 0);
+  const [moved] = await mine(runner3);
+  assert.equal(Number(moved.queue_position), 1);
+  assert.equal(moved.slots_left, 0);
+
+  // Leaving works, and leaving twice is harmless.
+  expectOk(await runner3.client.rpc('leave_waitlist', { p_category_id: categoryId }));
+  expectOk(await runner3.client.rpc('leave_waitlist', { p_category_id: categoryId }));
+  assert.equal((await mine(runner3)).length, 0);
+});
+
+test('Extra (team): a runner sets a team name on their own registration only', async () => {
+  const { categories } = await createEvent(organizer1, { name: 'Team', categories: [{ name: '5K', fee: 0 }] });
+  const registration = expectOk(await register(runner1, categories['5K'].id));
+  const setTeam = (user, name) =>
+    user.client.rpc('set_team_name', { p_registration_id: registration.id, p_team_name: name });
+
+  assert.equal(expectOk(await setTeam(runner1, '  Cebu Striders  ')).team_name, 'Cebu Striders');
+  expectError(await setTeam(runner2, 'Intruder'), /Registration not found/);
+  expectError(await setTeam(organizer1, 'Mine'), /Registration not found/);
+  expectError(await setTeam(runner1, 'x'.repeat(41)), /too long/);
+
+  const seen = expectOk(
+    await organizer1.client.from('registrations').select('team_name').eq('id', registration.id).single()
+  );
+  assert.equal(seen.team_name, 'Cebu Striders');
+
+  expectError(
+    await runner1.client.from('registrations').update({ team_name: 'Direct' }).eq('id', registration.id),
+    /permission denied/i
+  );
+  assert.equal(expectOk(await setTeam(runner1, '   ')).team_name, null);
+});
+
+test('Extra (waiver): registering needs the waiver and records when it was accepted', async () => {
+  const { categories } = await createEvent(organizer1, { name: 'Waiver', categories: [{ name: '5K', fee: 0 }] });
+  const categoryId = categories['5K'].id;
+  const attempt = (args) =>
+    runner1.client.rpc('register_for_event', { p_category_id: categoryId, p_shirt_size: 'M', ...args });
+
+  expectError(await attempt({}), /accept the waiver/);
+  expectError(await attempt({ p_waiver_accepted: false }), /accept the waiver/);
+  const registration = expectOk(await attempt({ p_waiver_accepted: true }));
+  assert.ok(registration.waiver_accepted_at, 'the time is kept');
+  expectError(
+    await runner1.client.from('registrations').update({ waiver_accepted_at: null }).eq('id', registration.id),
+    /permission denied/i
+  );
+});
+
+test('Extra (announcements): the organizer posts, registered runners read, nobody else does', async () => {
+  const { event, categories } = await createEvent(organizer1, { name: 'Announce', categories: [{ name: '5K', fee: 0 }] });
+  expectOk(await register(runner1, categories['5K'].id));
+  const post = (user, body) => user.client.from('announcements').insert({ event_id: event.id, body });
+  const read = (user) => user.client.from('announcements').select('id, body').eq('event_id', event.id);
+
+  expectOk(await post(organizer1, 'Start moved to 5:30 am.'));
+  expectError(await post(organizer2, 'Not my event'), /row-level security/i);
+  expectError(await post(runner1, 'Runner post'), /row-level security/i);
+  expectError(await post(organizer1, '   '), /announcements_body_check/);
+  expectError(await post(organizer1, 'x'.repeat(501)), /announcements_body_check/);
+
+  assert.equal(expectOk(await read(runner1)).length, 1, 'a registered runner reads it');
+  assert.equal(expectOk(await read(organizer1)).length, 1);
+  assert.equal(expectOk(await read(runner2)).length, 0, 'a runner who is not registered sees nothing');
+  assert.equal(expectOk(await read(organizer2)).length, 0);
+
+  expectError(
+    await organizer1.client.from('announcements').update({ body: 'Edited' }).eq('event_id', event.id),
+    /permission denied/i
+  );
+  const [row] = expectOk(await read(runner1));
+  assert.equal(expectOk(await organizer2.client.from('announcements').delete().eq('id', row.id).select()).length, 0);
+  assert.equal(expectOk(await organizer1.client.from('announcements').delete().eq('id', row.id).select()).length, 1);
 });
 
 test('Extra (limits): texts that are too long are rejected by the database', async () => {

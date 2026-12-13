@@ -56,12 +56,48 @@ create table public.events (
     check (status in ('draft', 'published', 'closed', 'completed', 'cancelled')),
   results_published boolean not null default false,
   created_at timestamptz not null default now(),
+  -- Optional finish line when it is not the start line.
+  finish_name text,
+  finish_address text,
+  finish_latitude double precision,
+  finish_longitude double precision,
+  -- Stations on the course: [{ type, latitude, longitude, name? }] with type
+  -- water, aid, kit, toilet or parking (at most 20).
+  stations jsonb not null default '[]'::jsonb,
+  -- How to pay (GCash number, booth, deadline) and what to know on race day.
+  payment_instructions text,
+  race_day_info text,
   constraint events_deadline_before_start check (registration_deadline <= start_at),
   constraint events_text_length check (
     length(name) <= 120
     and length(description) <= 2000
     and length(venue_name) <= 120
     and length(venue_address) <= 250
+  ),
+  constraint events_extra_text_length check (
+    length(finish_name) <= 120
+    and length(finish_address) <= 250
+    and length(payment_instructions) <= 500
+    and length(race_day_info) <= 1000
+  ),
+  constraint events_finish_ranges check (
+    finish_latitude between -90 and 90 and finish_longitude between -180 and 180
+    or finish_latitude is null
+  ),
+  constraint events_finish_complete check (
+    (finish_latitude is null) = (finish_longitude is null)
+    and (finish_latitude is null or length(trim(coalesce(finish_name, ''))) > 0)
+  ),
+  constraint events_stations_valid check (
+    jsonb_typeof(stations) = 'array'
+    and jsonb_array_length(stations) <= 20
+    and length(stations::text) <= 6000
+    and not jsonb_path_exists(
+      stations,
+      '$[*] ? (!(@.type == "water" || @.type == "aid" || @.type == "kit" || @.type == "toilet" || @.type == "parking")
+               || !exists(@.latitude) || !exists(@.longitude)
+               || @.latitude.type() != "number" || @.longitude.type() != "number")'
+    )
   )
 );
 
@@ -129,6 +165,12 @@ create table public.registrations (
   cancelled_at timestamptz,
   -- Who cancelled: the runner, or the organizer releasing an unpaid slot.
   cancelled_by uuid references public.profiles (id) on delete set null,
+  -- Optional team name the runner types so the organizer can group a team
+  -- (set through set_team_name()).
+  team_name text check (length(team_name) between 1 and 40),
+  -- When the runner accepted the waiver (register_for_event() sets it; empty
+  -- for registrations made before the waiver was recorded).
+  waiver_accepted_at timestamptz,
   constraint registrations_category_in_event
     foreign key (category_id, event_id)
     references public.event_categories (id, event_id) on delete restrict,
@@ -202,8 +244,38 @@ create unique index event_prizes_one_per_winner
   where winner_registration_id is not null;
 
 -- ---------------------------------------------------------------------------
+-- waitlist_entries: a runner waiting for a slot in a FULL category. It is a
+-- queue to notify, nothing is reserved: when a slot opens the runner sees it
+-- in the app and whoever registers first gets it. Rows change only through
+-- join_waitlist() and leave_waitlist(), and are removed when the runner
+-- registers for the event (trigger in 02_triggers.sql).
+-- ---------------------------------------------------------------------------
+create table public.waitlist_entries (
+  id uuid primary key default gen_random_uuid(),
+  category_id uuid not null references public.event_categories (id) on delete cascade,
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  constraint waitlist_entries_unique unique (category_id, user_id)
+);
+
+-- ---------------------------------------------------------------------------
+-- announcements: short messages the organizer posts to the runners of an event
+-- (route change, delay, weather). Shown in the app only; nothing is sent to
+-- phones. Posted and deleted by the organizer of the event; read by the
+-- organizer and by runners with an active registration (03_security.sql).
+-- ---------------------------------------------------------------------------
+create table public.announcements (
+  id uuid primary key default gen_random_uuid(),
+  event_id uuid not null references public.events (id) on delete cascade,
+  body text not null check (length(btrim(body)) between 1 and 500),
+  created_at timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------------
 -- Indexes for the lookups the app and the security rules make most often.
 -- ---------------------------------------------------------------------------
+create index announcements_event_id_idx on public.announcements (event_id, created_at desc);
+create index waitlist_entries_user_id_idx on public.waitlist_entries (user_id);
 create index event_prizes_event_id_idx on public.event_prizes (event_id);
 create index events_organizer_id_idx on public.events (organizer_id);
 create index events_status_start_at_idx on public.events (status, start_at);
@@ -224,3 +296,5 @@ alter table public.event_categories enable row level security;
 alter table public.registrations enable row level security;
 alter table public.results enable row level security;
 alter table public.event_prizes enable row level security;
+alter table public.waitlist_entries enable row level security;
+alter table public.announcements enable row level security;

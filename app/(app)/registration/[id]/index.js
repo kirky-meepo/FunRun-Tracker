@@ -4,6 +4,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import Announcements from '../../../../components/Announcements';
 import Badge from '../../../../components/Badge';
 import Button from '../../../../components/Button';
 import FadeIn from '../../../../components/FadeIn';
@@ -14,6 +15,7 @@ import RegistrationSlip from '../../../../components/RegistrationSlip';
 import Screen from '../../../../components/Screen';
 import { ErrorView, LoadingView } from '../../../../components/StateViews';
 import SuccessCheck from '../../../../components/SuccessCheck';
+import TeamCard from '../../../../components/TeamCard';
 import { useAuth } from '../../../../lib/auth';
 import { confirmAction } from '../../../../lib/confirm';
 import { friendlyError, isNetworkError } from '../../../../lib/errors';
@@ -143,6 +145,8 @@ export default function RegistrationScreen() {
         </Notice>
       ) : null}
 
+      {registration.status === 'registered' && !offline ? <Announcements eventId={event.id} /> : null}
+
       {/* At the venue the ticket matters most; before paying, the slip does. */}
       {ticket && !needsPayment ? <FadeIn delay={showWelcome ? 350 : 0}>{ticket}</FadeIn> : null}
 
@@ -151,6 +155,10 @@ export default function RegistrationScreen() {
       </FadeIn>
 
       {ticket && needsPayment ? <FadeIn delay={showWelcome ? 400 : 60}>{ticket}</FadeIn> : null}
+
+      {registration.status === 'registered' && ['published', 'closed'].includes(event.status) && !offline ? (
+        <TeamCard registrationId={registration.id} teamName={registration.team_name} onSaved={reload} />
+      ) : null}
 
       {event.results_published && registration.status === 'registered' ? (
         <Button

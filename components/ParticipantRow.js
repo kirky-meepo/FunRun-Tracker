@@ -34,6 +34,7 @@ export default function ParticipantRow({ participant, onPress }) {
         </Text>
         <Text style={styles.meta}>
           Bib {formatBib(participant.bib_number)} · {participant.category?.name} · {participant.shirt_size}
+          {participant.team_name ? ` · ${participant.team_name}` : ''}
         </Text>
       </View>
       <Badge label={badge.label} tone={badge.tone} style={styles.badge} />

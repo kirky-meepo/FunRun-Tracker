@@ -34,6 +34,8 @@ export default function AppLayout() {
           name="registration/[id]/edit"
           options={{ title: 'Edit registration', ...topBarOptions('/my-runs') }}
         />
+        {/* No header: the screen has its own back button, so printing leaves it out. */}
+        <Stack.Screen name="certificate/[id]" options={{ headerShown: false }} />
       </Stack.Protected>
 
       {/* Organizer screens */}

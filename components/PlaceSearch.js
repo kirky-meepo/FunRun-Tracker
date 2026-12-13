@@ -1,4 +1,4 @@
-// Venue search with a dropdown of Philippine places (Geoapify autocomplete).
+// Venue search with a dropdown of Cebu places (Geoapify autocomplete).
 // Calls onSelect({ name, address, latitude, longitude }).
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -10,7 +10,7 @@ import TextField from './TextField';
 const MIN_LETTERS = 3;
 const WAIT_MS = 400; // wait until the organizer stops typing before searching
 
-export default function PlaceSearch({ onSelect, label = 'Find the venue', placeholder = 'Type a place, for example Rizal Park' }) {
+export default function PlaceSearch({ onSelect, label = 'Find the venue', placeholder = 'Type a place, for example Fuente Osmeña' }) {
   const [query, setQuery] = useState('');
   const [places, setPlaces] = useState([]);
   const [status, setStatus] = useState('idle'); // idle, searching, done, error

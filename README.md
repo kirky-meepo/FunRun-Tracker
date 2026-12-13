@@ -11,18 +11,27 @@ One JavaScript codebase runs as a website and as an Android app (Expo Go).
 **Runners**
 - Sign up, log in, forgot password (6-digit email code), change password, delete account
 - Profile with a Philippine mobile number and an emergency contact
-- Event list and details with a venue map, race routes, a race-start weather forecast, fees, and slots left
-- Registration with category and shirt size; edit or cancel before the deadline
+- Event list with search (name, venue) and filters (distance, free categories)
+- Event details with a venue map (finish line and stations), race routes, a race-start weather forecast, fees, how to pay, race-day info, and slots left
+- Add to calendar: a Google Calendar event for the race, with a link back to the event page
+- Registration with category and shirt size; the waiver is required and the time it was accepted is recorded; edit or cancel before the deadline
+- Optional team name, so friends and family can be found together
+- Waitlist for full categories: your place in the queue, and a notice when a slot opens (nothing is reserved; whoever registers first gets the slot)
+- Announcements from the organizer on the registration page (in the app only; no push notifications)
 - Registration slip for paying the organizer (payment due 3 days after registering)
 - QR race ticket, saved on the device so it opens without a connection
-- My runs (upcoming and past) and per-category leaderboards
-- Raffle prizes on the event page, with the winners after the draw and a "You won!" message
+- My runs (upcoming and past), with notices (payment due, race soon, results out) and your waitlist places
+- Per-category leaderboards that refresh by themselves while open, personal bests per distance, and a printable finish certificate
+- Raffle prizes on the event page and in the Prizes tab, with the winners after the draw and a "You won!" message
 
 **Organizers**
 - Overview: totals, items that need attention, upcoming races, latest registrations
 - Create, edit, publish, close, reopen, finish, or cancel events; delete drafts
+- Venue search limited to Cebu, a finish line, up to 20 stations on the course, payment instructions, and race-day info
 - Race categories with slot limits, fees, and routes drawn along the roads
-- Participant list with search (name, bib, slip number), payment recording (OR/GCash reference), release of overdue unpaid slots, and removal of a registration before the race
+- Announcements to the registered runners of an event
+- Participant list with search (name, team, bib, slip number), payment recording (OR/GCash reference), marking a whole team paid, release of overdue unpaid slots, and removal of a registration before the race
+- Shirt counts per category and size, and a CSV export of the participant list
 - Scan: kit claiming and race-day check-in by QR (phone camera) or by name/bib lookup
 - Results: enter finish times, DNF, or DNS by bib, correct them, publish or hide the leaderboard
 - Raffle prizes: add prizes with sponsors, draw winners at random from the checked-in runners on race day (the draw runs in the database), redraw a no-show, mark prizes as claimed
@@ -34,8 +43,9 @@ One JavaScript codebase runs as a website and as an Android app (Expo Go).
 | --- | --- |
 | App | React Native 0.88, Expo SDK 58, Expo Router, plain JavaScript |
 | Backend | Supabase: Auth, PostgreSQL, row-level security, RPC functions, views |
-| Maps | Geoapify Static Maps, Routing, and Address Autocomplete |
+| Maps | Geoapify Static Maps, Routing, and Address Autocomplete (venue search limited to Cebu) |
 | Weather | Open-Meteo hourly forecast (no API key) |
+| Calendar | Link to Google Calendar's event page (the app makes no API call and needs no key) |
 | QR | `react-native-qrcode-svg` (generate), `expo-camera` (scan) |
 | Hosting | EAS Hosting (web build) |
 
@@ -73,6 +83,8 @@ Run the files in `supabase/` in the Supabase SQL editor:
 | `06_seed.sql` | Demo events (after `npm run accounts`; safe to rerun) |
 | `make_organizer.sql` | Promote an account to organizer |
 | `clear_test_data.sql` | Delete the `[TEST]` events created by the database tests |
+| `clear_demo_data.sql` | Delete the demo accounts and the `[DEMO]` events they own |
+| `upgrade_2026_12_14.sql` | One-time upgrade for an existing database made from an earlier version of `01` to `05`: it adds the waitlist, team name, waiver record, announcements, and race-day info. Run it once, then delete the file. A fresh setup does not need it, because `01` to `05` already include these changes |
 | `00_reset.sql` | Drop all FunRun Tracker tables and data (accounts are kept) |
 
 Supabase Auth settings used by the app:
@@ -98,8 +110,8 @@ Supabase Auth settings used by the app:
 | `npm start` | Start the Expo dev server for Expo Go |
 | `npm run deploy` | Build the website and publish it to EAS Hosting |
 | `npm run accounts` | Create the sample and test accounts with complete profiles |
-| `npm run test:unit` | Weather logic tests (no database or accounts needed) |
-| `npm run test:db` | Database tests (TC-01 to TC-05, TC-08 to TC-17, and extra payment, release, account, and phone cases) against the Supabase project |
+| `npm run test:unit` | Unit tests for the weather logic, CSV export, stations, teams, Cebu place filter, event search, calendar link, notices, and personal bests (no database or accounts needed) |
+| `npm run test:db` | Database tests (TC-01 to TC-05, TC-08 to TC-17, and extra cases for payments, releases, accounts, event details, waitlist, team name, waiver, announcements, prizes, and phone rules) against the Supabase project |
 
 ## Sample data and tests
 
@@ -136,7 +148,9 @@ Key files:
 | Design tokens (colors, type, spacing) | `lib/theme.js` |
 | Icons | `components/icons.js` |
 | Error messages | `lib/errors.js` |
-| Maps, routes, place search | `lib/maps.js`, `components/VenueMap.js`, `components/PlaceSearch.js` |
+| Maps, routes, place search (Cebu only) | `lib/maps.js`, `lib/cebu.js`, `components/VenueMap.js`, `components/PlaceSearch.js` |
+| Waitlist, team name, announcements | `lib/waitlist.js`, `lib/teams.js`, `lib/announcements.js`, `components/TeamCard.js`, `components/Announcements.js` |
+| Notices, personal bests, certificate, calendar link | `lib/notices.js`, `lib/records.js`, `app/(app)/certificate/[id].js`, `lib/calendar.js` |
 | Offline tickets | `lib/tickets.js`, `components/QrTicket.js` |
 | Scanning | `app/(app)/(tabs)/scan.js`, `components/TicketScanner.js`, `lib/scan.js` |
 | Results | `app/(app)/manage/[id]/results.js`, `app/(app)/results/[id].js`, `lib/results.js` |
@@ -145,7 +159,7 @@ Key files:
 ## Security
 
 - The app uses only the publishable key; permissions come from RLS policies, column grants, triggers, and security-definer functions.
-- Registrations, payments, scans, and results change only through database functions that check ownership and state.
+- Registrations, payments, scans, results, waitlist places, and team names change only through database functions that check ownership and state.
 - Runners never read other runners' rows; slot counts and leaderboards come from views that expose no contact details.
 - QR tickets contain only a random token. Scans of unpaid, cancelled, already-scanned, or other organizers' tickets are rejected.
 - `.env` is never committed.

@@ -67,6 +67,8 @@ function paymentText(registration, category, eventCancelled) {
           ? `Your payment was due ${due}. Pay the organizer as soon as possible: they may release your slot to another runner.`
           : `Pay ${formatMoney(category.fee)} to the organizer${due ? ` by ${due}` : ''} and show them this slip. They will mark you as paid in the app. If you do not pay in time, the organizer may give your slot to another runner.`,
         rows: due ? [{ label: overdue ? 'Was due' : 'Pay by', value: due, warn: overdue }] : [],
+        // Older saved copies of a ticket do not have this field.
+        instructions: registration.event.payment_instructions || null,
       };
     }
   }
@@ -120,6 +122,12 @@ export default function RegistrationSlip({ registration, runnerName }) {
           <Row key={row.label} label={row.label} value={row.value} warn={row.warn} />
         ))}
         <Text style={styles.note}>{payment.note}</Text>
+        {payment.instructions ? (
+          <View style={styles.instructions}>
+            <Text style={styles.instructionsTitle}>How to pay</Text>
+            <Text style={styles.note}>{payment.instructions}</Text>
+          </View>
+        ) : null}
       </View>
 
       <Dashes />
@@ -225,6 +233,14 @@ const styles = StyleSheet.create({
   note: {
     ...type.caption,
     color: colors.textSecondary,
+  },
+  instructions: {
+    gap: 2,
+    marginTop: spacing.xs,
+  },
+  instructionsTitle: {
+    ...type.caption,
+    color: colors.text,
   },
   footer: {
     ...type.caption,

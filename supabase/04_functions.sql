@@ -12,11 +12,13 @@
 -- ---------------------------------------------------------------------------
 -- register_for_event: create a registration and assign the next bib number.
 -- Locking the event row means two runners can never take the last slot or the
--- same bib number at the same moment (TC-11).
+-- same bib number at the same moment (TC-11). The runner must have accepted the
+-- waiver (p_waiver_accepted); the time is kept in waiver_accepted_at.
 -- ---------------------------------------------------------------------------
 create or replace function public.register_for_event(
   p_category_id uuid,
-  p_shirt_size text
+  p_shirt_size text,
+  p_waiver_accepted boolean default false
 )
 returns public.registrations
 language plpgsql
@@ -39,6 +41,10 @@ begin
 
   if p_shirt_size is null or p_shirt_size not in ('XS', 'S', 'M', 'L', 'XL', 'XXL') then
     raise exception 'Please choose a valid shirt size.';
+  end if;
+
+  if p_waiver_accepted is distinct from true then
+    raise exception 'Please accept the waiver to register.';
   end if;
 
   select * into v_category from public.event_categories where id = p_category_id;
@@ -99,12 +105,14 @@ begin
   -- A paid category must be paid within 3 days (never after the registration
   -- deadline); after that the organizer may release the slot.
   insert into public.registrations (
-    user_id, event_id, category_id, shirt_size, bib_number, payment_status, payment_due_at
+    user_id, event_id, category_id, shirt_size, bib_number, payment_status, payment_due_at,
+    waiver_accepted_at
   )
   values (
     v_user_id, v_event.id, v_category.id, p_shirt_size, v_bib,
     case when v_category.fee > 0 then 'unpaid' else 'not_required' end,
-    case when v_category.fee > 0 then least(now() + interval '3 days', v_event.registration_deadline) end
+    case when v_category.fee > 0 then least(now() + interval '3 days', v_event.registration_deadline) end,
+    now()
   )
   returning * into v_registration;
 
@@ -1033,12 +1041,196 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
+-- join_waitlist / leave_waitlist / my_waitlist: a runner queues for a FULL
+-- category. Nothing is reserved: when a slot opens the runner is told in the
+-- app (my_waitlist shows slots_left > 0) and whoever registers first gets it.
+-- The entry is removed when the runner registers for the event (trigger).
+-- ---------------------------------------------------------------------------
+create or replace function public.join_waitlist(p_category_id uuid)
+returns public.waitlist_entries
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_category public.event_categories;
+  v_event public.events;
+  v_active integer;
+  v_entry public.waitlist_entries;
+begin
+  if v_user_id is null then
+    raise exception 'Please log in first.';
+  end if;
+
+  if public.is_organizer() then
+    raise exception 'Organizer accounts cannot join a waitlist.';
+  end if;
+
+  select * into v_category from public.event_categories where id = p_category_id;
+  if not found then
+    raise exception 'Race category not found.';
+  end if;
+
+  -- Same lock order as register_for_event: the event, then the category.
+  select * into v_event from public.events where id = v_category.event_id for update;
+  select * into v_category from public.event_categories where id = p_category_id for update;
+
+  if v_event.status <> 'published' or now() >= v_event.registration_deadline then
+    raise exception 'Registration is not open for this event.';
+  end if;
+
+  if exists (
+    select 1 from public.registrations
+    where user_id = v_user_id and event_id = v_event.id and status = 'registered'
+  ) then
+    raise exception 'You are already registered for this event.';
+  end if;
+
+  select count(*) into v_active
+  from public.registrations
+  where category_id = v_category.id and status = 'registered';
+
+  if v_active < v_category.slot_limit then
+    raise exception 'This category still has open slots. Register for it now.';
+  end if;
+
+  if (select count(*) from public.waitlist_entries where category_id = v_category.id) >= 100 then
+    raise exception 'The waitlist for this category is full.';
+  end if;
+
+  -- Joining twice keeps the first place in line.
+  insert into public.waitlist_entries (category_id, user_id)
+  values (v_category.id, v_user_id)
+  on conflict (category_id, user_id) do nothing;
+
+  select * into v_entry
+  from public.waitlist_entries
+  where category_id = v_category.id and user_id = v_user_id;
+
+  return v_entry;
+end;
+$$;
+
+create or replace function public.leave_waitlist(p_category_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Please log in first.';
+  end if;
+
+  delete from public.waitlist_entries
+  where category_id = p_category_id and user_id = auth.uid();
+end;
+$$;
+
+-- The caller's waitlist entries for events that still accept registrations,
+-- with their place in line and how many slots are open right now.
+create or replace function public.my_waitlist()
+returns table (
+  category_id uuid,
+  event_id uuid,
+  event_name text,
+  category_name text,
+  queue_position bigint,
+  waiting bigint,
+  slots_left integer
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select
+    w.category_id,
+    c.event_id,
+    e.name,
+    c.name,
+    (select count(*) from public.waitlist_entries o
+      where o.category_id = w.category_id and (o.created_at, o.id) <= (w.created_at, w.id)),
+    (select count(*) from public.waitlist_entries o where o.category_id = w.category_id),
+    greatest(
+      c.slot_limit - (select count(*)::integer from public.registrations r
+        where r.category_id = c.id and r.status = 'registered'),
+      0
+    )
+  from public.waitlist_entries w
+  join public.event_categories c on c.id = w.category_id
+  join public.events e on e.id = c.event_id
+  where w.user_id = auth.uid()
+    and e.status = 'published'
+    and now() < e.registration_deadline
+  order by w.created_at;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- set_team_name: a runner types a team name on their own registration, so the
+-- organizer can group, count, and mark a team as paid. Empty clears it.
+-- ---------------------------------------------------------------------------
+create or replace function public.set_team_name(
+  p_registration_id uuid,
+  p_team_name text
+)
+returns public.registrations
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_registration public.registrations;
+  v_event_status text;
+  v_name text := nullif(btrim(coalesce(p_team_name, '')), '');
+begin
+  if auth.uid() is null then
+    raise exception 'Please log in first.';
+  end if;
+
+  if length(v_name) > 40 then
+    raise exception 'The team name is too long (40 characters at most).';
+  end if;
+
+  select * into v_registration
+  from public.registrations
+  where id = p_registration_id and user_id = auth.uid()
+  for update;
+
+  if not found then
+    raise exception 'Registration not found.';
+  end if;
+
+  if v_registration.status <> 'registered' then
+    raise exception 'This registration was cancelled.';
+  end if;
+
+  select status into v_event_status from public.events where id = v_registration.event_id;
+  if v_event_status not in ('published', 'closed') then
+    raise exception 'The team name can only be changed before the race.';
+  end if;
+
+  update public.registrations
+  set team_name = v_name
+  where id = p_registration_id
+  returning * into v_registration;
+
+  return v_registration;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
 -- Only signed-in users may call these functions.
 -- ---------------------------------------------------------------------------
 revoke execute on function
+  public.join_waitlist(uuid),
+  public.leave_waitlist(uuid),
+  public.my_waitlist(),
+  public.set_team_name(uuid, text),
   public.draw_prize(uuid, boolean),
   public.set_prize_claimed(uuid, boolean),
-  public.register_for_event(uuid, text),
+  public.register_for_event(uuid, text, boolean),
   public.update_registration(uuid, uuid, text),
   public.cancel_registration(uuid),
   public.set_payment_status(uuid, text, text, uuid),
@@ -1053,9 +1245,13 @@ revoke execute on function
 from public, anon;
 
 grant execute on function
+  public.join_waitlist(uuid),
+  public.leave_waitlist(uuid),
+  public.my_waitlist(),
+  public.set_team_name(uuid, text),
   public.draw_prize(uuid, boolean),
   public.set_prize_claimed(uuid, boolean),
-  public.register_for_event(uuid, text),
+  public.register_for_event(uuid, text, boolean),
   public.update_registration(uuid, uuid, text),
   public.cancel_registration(uuid),
   public.set_payment_status(uuid, text, text, uuid),

@@ -123,10 +123,14 @@ grant update (full_name, contact_number, emergency_contact_name, emergency_conta
 -- publish_results().
 revoke insert, update on public.events from authenticated;
 grant insert (name, description, start_at, venue_name, venue_address,
-              latitude, longitude, registration_deadline)
+              latitude, longitude, registration_deadline,
+              finish_name, finish_address, finish_latitude, finish_longitude,
+              stations, payment_instructions, race_day_info)
   on public.events to authenticated;
 grant update (name, description, start_at, venue_name, venue_address,
-              latitude, longitude, registration_deadline, status)
+              latitude, longitude, registration_deadline, status,
+              finish_name, finish_address, finish_latitude, finish_longitude,
+              stations, payment_instructions, race_day_info)
   on public.events to authenticated;
 
 -- event_categories: event_id cannot be changed after insert.
@@ -151,6 +155,18 @@ revoke insert, update, truncate, references, trigger on public.event_prizes from
 grant select, delete on public.event_prizes to authenticated;
 grant insert (event_id, name, sponsor) on public.event_prizes to authenticated;
 grant update (name, sponsor) on public.event_prizes to authenticated;
+
+-- waitlist_entries: read only. join_waitlist() and leave_waitlist() change it.
+revoke all on public.waitlist_entries from anon;
+revoke insert, update, delete, truncate, references, trigger on public.waitlist_entries from authenticated;
+grant select on public.waitlist_entries to authenticated;
+
+-- announcements: the organizer posts (event and text only) and deletes; nobody
+-- edits. RLS below limits who can do each.
+revoke all on public.announcements from anon;
+revoke insert, update, truncate, references, trigger on public.announcements from authenticated;
+grant select, delete on public.announcements to authenticated;
+grant insert (event_id, body) on public.announcements to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- profiles policies
@@ -262,4 +278,41 @@ create policy "Organizers update prizes of their events"
 
 create policy "Organizers delete prizes of their events"
   on public.event_prizes for delete to authenticated
+  using (public.owns_event(event_id));
+
+-- ---------------------------------------------------------------------------
+-- waitlist_entries policies (read only)
+-- ---------------------------------------------------------------------------
+create policy "Runners read their own waitlist entries"
+  on public.waitlist_entries for select to authenticated
+  using (user_id = (select auth.uid()));
+
+create policy "Organizers read the waitlist of their events"
+  on public.waitlist_entries for select to authenticated
+  using (exists (
+    select 1 from public.event_categories c
+    where c.id = waitlist_entries.category_id and public.owns_event(c.event_id)
+  ));
+
+-- ---------------------------------------------------------------------------
+-- announcements policies
+-- ---------------------------------------------------------------------------
+create policy "Organizers and registered runners read announcements"
+  on public.announcements for select to authenticated
+  using (
+    public.owns_event(event_id)
+    or exists (
+      select 1 from public.registrations r
+      where r.event_id = announcements.event_id
+        and r.user_id = (select auth.uid())
+        and r.status = 'registered'
+    )
+  );
+
+create policy "Organizers post announcements to their events"
+  on public.announcements for insert to authenticated
+  with check (public.owns_event(event_id));
+
+create policy "Organizers delete announcements of their events"
+  on public.announcements for delete to authenticated
   using (public.owns_event(event_id));

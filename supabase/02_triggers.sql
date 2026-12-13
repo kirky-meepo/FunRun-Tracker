@@ -286,6 +286,29 @@ create or replace trigger registrations_check_prize_winner
   execute function public.check_prize_winner_cancel();
 
 -- ---------------------------------------------------------------------------
+-- 9b. A runner who registers for an event leaves that event's waitlists.
+-- ---------------------------------------------------------------------------
+create or replace function public.waitlist_leave_on_register()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  delete from public.waitlist_entries w
+  using public.event_categories c
+  where w.user_id = new.user_id
+    and c.id = w.category_id
+    and c.event_id = new.event_id;
+  return new;
+end;
+$$;
+
+create or replace trigger registrations_leave_waitlist
+  after insert on public.registrations
+  for each row execute function public.waitlist_leave_on_register();
+
+-- ---------------------------------------------------------------------------
 -- 9. These functions only run as triggers, so nobody needs to call them
 --    directly. Supabase lets every API role call new functions by default;
 --    take that away. Triggers still fire: Postgres checks this permission
@@ -299,5 +322,6 @@ revoke execute on function
   public.check_category_change(),
   public.results_unpublish_when_empty(),
   public.check_prize_change(),
-  public.check_prize_winner_cancel()
+  public.check_prize_winner_cancel(),
+  public.waitlist_leave_on_register()
 from public, anon, authenticated;

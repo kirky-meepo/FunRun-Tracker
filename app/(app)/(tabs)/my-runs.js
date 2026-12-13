@@ -3,8 +3,9 @@
 // offline (TC-07, lib/tickets.js).
 import { useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import Button from '../../../components/Button';
+import Card from '../../../components/Card';
 import FadeIn from '../../../components/FadeIn';
 import { Ticket } from '../../../components/icons';
 import Notice from '../../../components/Notice';
@@ -15,10 +16,12 @@ import Segmented from '../../../components/Segmented';
 import { EmptyView, ErrorView, LoadingView } from '../../../components/StateViews';
 import { useAuth } from '../../../lib/auth';
 import { friendlyError, isNetworkError } from '../../../lib/errors';
+import { buildNotices } from '../../../lib/notices';
 import { fetchMyRegistrations } from '../../../lib/registrations';
 import { spacing } from '../../../lib/theme';
 import { allSavedTickets, forgetTicket, rememberTicket, withTimeout } from '../../../lib/tickets';
 import { useLoader } from '../../../lib/useLoader';
+import { fetchMyWaitlist } from '../../../lib/waitlist';
 
 async function savedRuns(userId) {
   return (await allSavedTickets())
@@ -66,8 +69,13 @@ export default function MyRunsScreen() {
   const { user } = useAuth();
   const [tab, setTab] = useState('upcoming');
   const load = useCallback(() => loadRuns(user.id), [user.id]);
-  const { data: registrations, error, loading, refreshing, refresh, reload } = useLoader(load);
+  const { data: registrations, error, loading, refreshing, refresh: refreshRuns, reload } = useLoader(load);
+  // Optional: when this request fails (offline, or before the upgrade) the card is just hidden.
+  const { data: waitlist, refresh: refreshWaitlist } = useLoader(fetchMyWaitlist);
+  const refresh = () => Promise.all([refreshRuns(), refreshWaitlist()]);
   const offline = (registrations || []).some((registration) => registration.offlineSince);
+  // Saved tickets can be out of date, so they get no notices.
+  const notices = registrations && !offline ? buildNotices(registrations) : [];
 
   const shown = (registrations || [])
     .filter((registration) => (tab === 'past' ? isPast(registration) : !isPast(registration)))
@@ -79,6 +87,45 @@ export default function MyRunsScreen() {
   return (
     <Screen safeArea={['top']} onRefresh={refresh} refreshing={refreshing}>
       <PageHeader title="My runs" />
+
+      {notices.length > 0 ? (
+        <Card title="Notices">
+          {notices.map((notice) => (
+            <Pressable
+              key={notice.id}
+              onPress={() => router.push(`/registration/${notice.registrationId}`)}
+              accessibilityRole="button"
+              accessibilityLabel={`${notice.title}. ${notice.text}`}
+            >
+              <Notice type={notice.tone === 'danger' ? 'error' : notice.tone} title={notice.title} message={notice.text} />
+            </Pressable>
+          ))}
+        </Card>
+      ) : null}
+
+      {waitlist && waitlist.length > 0 && !offline ? (
+        <Card title="Waitlist">
+          {waitlist.map((row) => (
+            <Pressable
+              key={row.category_id}
+              onPress={() => router.push(`/event/${row.event_id}`)}
+              accessibilityRole="button"
+              accessibilityLabel={`${row.event_name}, ${row.category_name}`}
+            >
+              <Notice
+                type={row.slots_left > 0 ? 'success' : 'info'}
+                title={`${row.event_name} · ${row.category_name}`}
+                message={
+                  row.slots_left > 0
+                    ? 'A slot is open. Register now; slots go to whoever registers first.'
+                    : `You are #${row.queue_position} of ${row.waiting} on the waitlist.`
+                }
+              />
+            </Pressable>
+          ))}
+        </Card>
+      ) : null}
+
       <Segmented options={TABS} value={tab} onChange={setTab} />
 
       {loading ? <LoadingView /> : null}

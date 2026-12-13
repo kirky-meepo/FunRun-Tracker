@@ -6,7 +6,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import Button from '../../../../components/Button';
 import Card from '../../../../components/Card';
 import Chip from '../../../../components/Chip';
-import { Ban, Download, Search, Users } from '../../../../components/icons';
+import { Ban, Check, Download, Search, Users } from '../../../../components/icons';
 import Notice from '../../../../components/Notice';
 import ParticipantRow from '../../../../components/ParticipantRow';
 import Screen from '../../../../components/Screen';
@@ -16,9 +16,10 @@ import { confirmAction } from '../../../../lib/confirm';
 import { friendlyError } from '../../../../lib/errors';
 import { fetchEvent } from '../../../../lib/events';
 import { csvFilename, participantsCsv, shareCsv } from '../../../../lib/exportCsv';
-import { formatBib, plural, slipReference } from '../../../../lib/format';
-import { fetchParticipants, releaseOverdueRegistrations } from '../../../../lib/participants';
+import { formatBib, formatMoney, plural, slipReference } from '../../../../lib/format';
+import { fetchParticipants, releaseOverdueRegistrations, setPaymentStatus } from '../../../../lib/participants';
 import { isPaymentOverdue } from '../../../../lib/status';
+import { teamForQuery } from '../../../../lib/teams';
 import { colors, spacing, type } from '../../../../lib/theme';
 import { useLoader } from '../../../../lib/useLoader';
 
@@ -31,15 +32,17 @@ const FILTERS = [
   { value: 'cancelled', label: 'Cancelled', test: (p) => p.status === 'cancelled' },
 ];
 
-// Name, bib ("4" or "004"), or slip number ("FR-1A2B3C4D" or part of it).
+// Name, team, bib ("4" or "004"), or slip number ("FR-1A2B3C4D" or part of it).
 function matchesSearch(participant, query) {
   const text = query.trim().toLowerCase();
   if (!text) return true;
   const name = (participant.runner?.full_name || '').toLowerCase();
+  const team = (participant.team_name || '').toLowerCase();
   const bib = formatBib(participant.bib_number);
   const slip = slipReference(participant.id).toLowerCase();
   return (
     name.includes(text) ||
+    team.includes(text) ||
     bib === text.padStart(3, '0') ||
     slip.includes(text.replace(/\s/g, ''))
   );
@@ -64,6 +67,7 @@ export default function ParticipantsScreen() {
   );
   const [message, setMessage] = useState(null);
   const [releasing, setReleasing] = useState(false);
+  const [markingTeam, setMarkingTeam] = useState(false);
 
   if (loading) return <LoadingView />;
   if (!data) return <ErrorView message={friendlyError(error)} onRetry={reload} />;
@@ -93,6 +97,42 @@ export default function ParticipantsScreen() {
       return;
     }
     setMessage({ type: 'success', text: `${plural(count, 'slot')} released.` });
+    reload();
+  }
+
+  // The search text is a team name: offer to mark every unpaid member paid.
+  // One call per runner, so the same rules apply as for a single payment.
+  const team = teamForQuery(participants, query);
+  const canMarkTeam = team && team.unpaid.length > 0 && (event.status === 'published' || event.status === 'closed');
+
+  async function handleMarkTeamPaid() {
+    setMessage(null);
+    // Team names are typed by the runners, so the organizer checks who is in it.
+    const names = team.unpaid
+      .slice(0, 12)
+      .map((m) => `${m.runner?.full_name || 'Runner'} (bib ${formatBib(m.bib_number)}) ${formatMoney(m.category?.fee)}`);
+    if (team.unpaid.length > names.length) names.push(`and ${team.unpaid.length - names.length} more`);
+    const ok = await confirmAction({
+      title: `Mark ${plural(team.unpaid.length, 'runner')} of ${team.name} as paid?`,
+      message: `You received ${formatMoney(team.unpaidTotal)} in total:\n${names.join('\n')}`,
+      confirmLabel: 'Mark paid',
+    });
+    if (!ok) return;
+    setMarkingTeam(true);
+    let failed = 0;
+    for (const member of team.unpaid) {
+      const { error: payError } = await setPaymentStatus(member.id, 'paid', null, member.category_id);
+      if (payError) failed += 1;
+    }
+    setMarkingTeam(false);
+    setMessage(
+      failed === 0
+        ? { type: 'success', text: `${plural(team.unpaid.length, 'runner')} of ${team.name} marked as paid.` }
+        : {
+            type: 'error',
+            text: `${plural(team.unpaid.length - failed, 'runner')} marked as paid, ${failed} not. Open the others one by one to see why.`,
+          }
+    );
     reload();
   }
 
@@ -145,10 +185,27 @@ export default function ParticipantsScreen() {
           icon={Search}
           value={query}
           onChangeText={setQuery}
-          placeholder="Search name, bib number, or slip number (FR-...)"
+          placeholder="Search name, team, bib number, or slip number (FR-...)"
           autoCapitalize="none"
           autoCorrect={false}
         />
+        {team ? (
+          <Notice
+            type="info"
+            title={`Team ${team.name}`}
+            message={`${plural(team.members.length, 'runner')}, ${team.unpaid.length} unpaid (${formatMoney(team.unpaidTotal)}).`}
+          >
+            {canMarkTeam ? (
+              <Button
+                title={`Mark team paid (${formatMoney(team.unpaidTotal)})`}
+                icon={Check}
+                variant="secondary"
+                onPress={handleMarkTeamPaid}
+                loading={markingTeam}
+              />
+            ) : null}
+          </Notice>
+        ) : null}
         <View style={styles.filters}>
           {FILTERS.map((item) => (
             <Chip

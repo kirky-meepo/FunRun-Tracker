@@ -9,6 +9,7 @@ function participant(overrides = {}) {
     status: 'registered',
     bib_number: 4,
     shirt_size: 'M',
+    team_name: 'Team Cruz',
     payment_status: 'paid',
     paid_amount: 300,
     payment_reference: 'OR-1001',
@@ -34,9 +35,9 @@ describe('participantsCsv', () => {
     assert.equal(lines.length, 3); // header, one row, empty after the last CRLF
     assert.equal(
       lines[0],
-      '"Bib","Name","Category","Shirt","Payment","Paid amount","Receipt reference","Kit claimed","Checked in","Mobile"'
+      '"Bib","Name","Category","Shirt","Team","Payment","Paid amount","Receipt reference","Kit claimed","Checked in","Mobile"'
     );
-    assert.equal(lines[1], '"004","Maria Cruz","5K","M","Paid","300","OR-1001","No","Yes","0917 123 4567"');
+    assert.equal(lines[1], '"004","Maria Cruz","5K","M","Team Cruz","Paid","300","OR-1001","No","Yes","0917 123 4567"');
     assert.ok(!text.replace(/\r\n/g, '').includes('\n'), 'no bare line feeds');
   });
 

@@ -38,7 +38,7 @@ export default function RegisterScreen() {
   const [shirtSize, setShirtSize] = useState(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  // Waiver and privacy consent; asked each time and not saved.
+  // Waiver and privacy consent; asked each time. The database keeps the time.
   const [agreed, setAgreed] = useState(false);
 
   // Contact form, shown only if the profile was incomplete on load.
@@ -86,7 +86,7 @@ export default function RegisterScreen() {
       }
     }
 
-    const { data, error: registerError } = await registerForEvent(categoryId, shirtSize);
+    const { data, error: registerError } = await registerForEvent(categoryId, shirtSize, agreed);
     if (registerError) {
       setMessage(friendlyError(registerError));
       setBusy(false);
@@ -197,7 +197,11 @@ export default function RegisterScreen() {
         <Notice
           type="info"
           message={`The ${chosen.name} fee is ${formatMoney(chosen.fee)}. You don't pay in the app: after confirming you get a registration slip. Show it to the organizer and pay them; they will mark you as paid.`}
-        />
+        >
+          {event.payment_instructions ? (
+            <Text style={styles.payment}>How to pay: {event.payment_instructions}</Text>
+          ) : null}
+        </Notice>
       ) : null}
 
       <FadeIn delay={180}>
@@ -238,6 +242,11 @@ const styles = StyleSheet.create({
     ...type.caption,
     color: colors.textSecondary,
     marginTop: -spacing.sm,
+  },
+  payment: {
+    ...type.caption,
+    lineHeight: 20,
+    color: colors.info,
   },
   footer: {
     gap: spacing.sm,

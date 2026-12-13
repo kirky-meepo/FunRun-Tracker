@@ -172,6 +172,11 @@ export default function ParticipantScreen() {
         <Detail label="Shirt size" value={participant.shirt_size} />
         <Detail label="Slip number" value={slipReference(participant.id)} />
         <Detail label="Registered on" value={formatDateTime(participant.created_at)} />
+        {participant.team_name ? <Detail label="Team" value={participant.team_name} /> : null}
+        <Detail
+          label="Waiver accepted"
+          value={participant.waiver_accepted_at ? formatDateTime(participant.waiver_accepted_at) : 'Not recorded'}
+        />
         {participant.status === 'cancelled' ? (
           <Detail
             label="Cancelled"

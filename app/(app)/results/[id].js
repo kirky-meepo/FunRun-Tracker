@@ -1,9 +1,10 @@
 // Leaderboard (FR-13, TC-17): ranked results per category; equal times share
 // a rank, DNF/DNS last. Marks the viewer's row. Empty until published.
-import { useLocalSearchParams } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Badge from '../../../components/Badge';
+import Button from '../../../components/Button';
 import Card from '../../../components/Card';
 import Chip from '../../../components/Chip';
 import FadeIn from '../../../components/FadeIn';
@@ -18,6 +19,8 @@ import { fetchActiveRegistrationForEvent } from '../../../lib/registrations';
 import { fetchLeaderboard, formatFinishTime, resultLabel } from '../../../lib/results';
 import { colors, radius, sizes, spacing, type } from '../../../lib/theme';
 import { useLoader } from '../../../lib/useLoader';
+
+const LIVE_REFRESH_MS = 15000;
 
 async function loadLeaderboard(eventId, userId) {
   const [eventResult, boardResult, mineResult] = await Promise.all([
@@ -72,10 +75,21 @@ function LeaderboardRow({ row, isMe }) {
 
 export default function LeaderboardScreen() {
   const { id } = useLocalSearchParams();
-  const { user } = useAuth();
+  const router = useRouter();
+  const { user, isOrganizer } = useAuth();
   const load = useCallback(() => loadLeaderboard(id, user.id), [id, user.id]);
   const { data, error, loading, refreshing, refresh, reload } = useLoader(load);
   const [picked, setPicked] = useState(null);
+
+  // Live results: while this screen is open, new results appear by themselves.
+  // shortcut: polling, not a realtime channel (the leaderboard is a view, which
+  // Realtime cannot watch); switch to Realtime if many runners watch at once.
+  useFocusEffect(
+    useCallback(() => {
+      const timer = setInterval(reload, LIVE_REFRESH_MS);
+      return () => clearInterval(timer);
+    }, [reload])
+  );
 
   if (loading) return <LoadingView />;
   if (!data) return <ErrorView message={friendlyError(error)} onRetry={reload} />;
@@ -103,6 +117,7 @@ export default function LeaderboardScreen() {
         <Text style={styles.subtitle}>
           {formatDate(event.start_at)} · {event.venue_name}
         </Text>
+        {categories.length > 0 ? <Text style={styles.subtitle}>Updates by itself every 15 seconds.</Text> : null}
       </View>
 
       {categories.length === 0 ? (
@@ -114,7 +129,7 @@ export default function LeaderboardScreen() {
       ) : (
         <>
           {myRow ? (
-            <FadeIn>
+            <FadeIn style={styles.mine}>
               <View style={styles.myResult}>
                 <Medal size={sizes.icon} color={colors.primaryStrong} />
                 <Text style={styles.myResultText}>
@@ -123,6 +138,13 @@ export default function LeaderboardScreen() {
                     : `Your ${myRow.category_name} result: ${resultLabel(myRow.result_status)}.`}
                 </Text>
               </View>
+              {myRow.result_status === 'finished' && !isOrganizer ? (
+                <Button
+                  title="Get your certificate"
+                  variant="outline"
+                  onPress={() => router.push(`/certificate/${event.id}`)}
+                />
+              ) : null}
             </FadeIn>
           ) : null}
 
@@ -169,6 +191,9 @@ const styles = StyleSheet.create({
   subtitle: {
     ...type.caption,
     color: colors.textSecondary,
+  },
+  mine: {
+    gap: spacing.md,
   },
   myResult: {
     flexDirection: 'row',

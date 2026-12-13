@@ -1,4 +1,4 @@
-// Static map image (Geoapify, see lib/maps.js) with a pin or a route.
+// Static map image (Geoapify, see lib/maps.js) with pins or a route.
 // Falls back to a placeholder when there is no key or the image fails.
 import { useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
@@ -8,8 +8,11 @@ import { MapPin } from './icons';
 
 // imageSize: the picture Geoapify draws (it is cropped to fill the box).
 // route: draw this race route instead of a single pin (see lib/maps.js).
-export default function MapImage({ latitude, longitude, route, height = 180, imageSize, label, note, style }) {
-  const url = route ? routeMapUrl(route, imageSize) : staticMapUrl(Number(latitude), Number(longitude), imageSize);
+// finish ({ latitude, longitude }) and stations add their pins to the map.
+export default function MapImage({ latitude, longitude, route, finish, stations, height = 180, imageSize, label, note, style }) {
+  const url = route
+    ? routeMapUrl(route, { ...imageSize, stations })
+    : staticMapUrl(Number(latitude), Number(longitude), { ...imageSize, finish, stations });
   const [failedUrl, setFailedUrl] = useState(null);
   const showImage = url && failedUrl !== url;
 

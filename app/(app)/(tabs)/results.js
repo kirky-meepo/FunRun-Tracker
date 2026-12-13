@@ -14,15 +14,18 @@ import Screen from '../../../components/Screen';
 import { EmptyView, ErrorView, LoadingView } from '../../../components/StateViews';
 import { useAuth } from '../../../lib/auth';
 import { friendlyError } from '../../../lib/errors';
+import { formatDate, formatDistanceK } from '../../../lib/format';
+import { personalBests } from '../../../lib/records';
 import { fetchMyRegistrations } from '../../../lib/registrations';
-import { fetchPublishedResultEvents } from '../../../lib/results';
+import { fetchMyResultRows, fetchPublishedResultEvents } from '../../../lib/results';
 import { colors, radius, sizes, spacing, type } from '../../../lib/theme';
 import { useLoader } from '../../../lib/useLoader';
 
 async function loadResults(userId) {
-  const [eventsResult, registrationsResult] = await Promise.all([
+  const [eventsResult, registrationsResult, rowsResult] = await Promise.all([
     fetchPublishedResultEvents(),
     fetchMyRegistrations(userId),
+    fetchMyResultRows(userId),
   ]);
   if (eventsResult.error) return { data: null, error: eventsResult.error };
   if (registrationsResult.error) return { data: null, error: registrationsResult.error };
@@ -31,7 +34,12 @@ async function loadResults(userId) {
   );
   const events = eventsResult.data.map((event) => ({ ...event, ranIt: mine.has(event.id) }));
   return {
-    data: { yours: events.filter((event) => event.ranIt), others: events.filter((event) => !event.ranIt) },
+    data: {
+      yours: events.filter((event) => event.ranIt),
+      others: events.filter((event) => !event.ranIt),
+      // Optional: the race lists still show when this request fails.
+      bests: rowsResult.error ? [] : personalBests(rowsResult.data),
+    },
     error: null,
   };
 }
@@ -90,14 +98,34 @@ export default function ResultsScreen() {
         />
       ) : null}
 
-      {data && data.yours.length > 0 ? (
+      {data && data.bests.length > 0 ? (
         <FadeIn>
+          <Card title="Your personal bests">
+            <View>
+              {data.bests.map((best) => (
+                <View key={best.distance_km} style={styles.bestRow}>
+                  <Text style={styles.bestDistance}>{formatDistanceK(best.distance_km)}</Text>
+                  <View style={styles.rowText}>
+                    <Text style={styles.bestTime}>{best.time}</Text>
+                    <Text style={styles.rowMeta} numberOfLines={2}>
+                      {best.event_name}, {formatDate(best.start_at)}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </Card>
+        </FadeIn>
+      ) : null}
+
+      {data && data.yours.length > 0 ? (
+        <FadeIn delay={40}>
           <Card title="Your races">{list(data.yours)}</Card>
         </FadeIn>
       ) : null}
 
       {data && data.others.length > 0 ? (
-        <FadeIn delay={60}>
+        <FadeIn delay={80}>
           <Card title={data.yours.length > 0 ? 'Other races' : 'Races'}>{list(data.others)}</Card>
         </FadeIn>
       ) : null}
@@ -134,5 +162,21 @@ const styles = StyleSheet.create({
   badge: {
     alignSelf: 'flex-start',
     marginTop: spacing.xs,
+  },
+  bestRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  bestDistance: {
+    ...type.heading,
+    color: colors.primaryStrong,
+    width: 56,
+  },
+  bestTime: {
+    ...type.bodyStrong,
+    color: colors.text,
+    fontVariant: ['tabular-nums'],
   },
 });

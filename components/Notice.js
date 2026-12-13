@@ -1,6 +1,6 @@
 import { CircleAlert, CircleCheck, CircleX, Info } from './icons';
 import { StyleSheet, Text, View } from 'react-native';
-import { colors, radius, sizes, spacing, type } from '../lib/theme';
+import { colors, fonts, radius, sizes, spacing, type } from '../lib/theme';
 import FadeIn from './FadeIn';
 
 const TYPES = {
@@ -10,10 +10,11 @@ const TYPES = {
   error: { Icon: CircleX, color: colors.danger, background: colors.dangerSoft },
 };
 
-// Message box (info, success, warning, error); children render below it.
-export default function Notice({ type: kind = 'info', message, children }) {
+// Message box (info, success, warning, error) with an optional bold title line;
+// children render below it.
+export default function Notice({ type: kind = 'info', title, message, children }) {
   const look = TYPES[kind] || TYPES.info;
-  if (!message && !children) return null;
+  if (!title && !message && !children) return null;
   const { Icon } = look;
 
   return (
@@ -24,7 +25,12 @@ export default function Notice({ type: kind = 'info', message, children }) {
       >
         <Icon size={sizes.iconSmall} color={look.color} />
         <View style={styles.body}>
-          {message ? <Text style={[styles.text, { color: look.color }]}>{message}</Text> : null}
+          {title || message ? (
+            <Text style={[styles.text, { color: look.color }]}>
+              {title ? <Text style={styles.title}>{message ? `${title}\n` : title}</Text> : null}
+              {message}
+            </Text>
+          ) : null}
           {children}
         </View>
       </View>
@@ -47,5 +53,8 @@ const styles = StyleSheet.create({
   text: {
     ...type.caption,
     lineHeight: 20,
+  },
+  title: {
+    fontFamily: fonts.bold,
   },
 });

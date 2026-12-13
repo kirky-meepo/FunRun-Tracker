@@ -5,6 +5,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import Announcements from '../../../../components/Announcements';
 import Badge from '../../../../components/Badge';
 import Button from '../../../../components/Button';
 import Card from '../../../../components/Card';
@@ -246,6 +247,10 @@ export default function ManageEventScreen() {
             </Card>
           ) : null}
 
+          {event.status !== 'draft' && event.status !== 'cancelled' ? (
+            <Announcements eventId={event.id} canPost />
+          ) : null}
+
           {event.status !== 'cancelled' ? (
             <Card title="Prizes">
               <Button
@@ -265,6 +270,24 @@ export default function ManageEventScreen() {
           </Card>
 
           <VenueMap event={event} />
+
+          {/* Read-only; the form (Edit event) changes these. */}
+          <Card title="Finish, payment and race day">
+            <InfoRow
+              icon={Flag}
+              text={event.finish_name ? `Finish line: ${event.finish_name}` : 'Finish at the start line'}
+              subtext={event.finish_address}
+            />
+            <InfoRow icon={MapPin} text={plural(event.stations?.length || 0, 'station')} />
+            <View style={styles.infoBlock}>
+              <Text style={styles.infoLabel}>How to pay</Text>
+              <Text style={styles.description}>{event.payment_instructions || 'Not set. Add it with Edit event.'}</Text>
+            </View>
+            <View style={styles.infoBlock}>
+              <Text style={styles.infoLabel}>Race-day info</Text>
+              <Text style={styles.description}>{event.race_day_info || 'Not set. Add it with Edit event.'}</Text>
+            </View>
+          </Card>
 
           {showsWeather(event) ? <WeatherCard event={event} /> : null}
 
@@ -392,6 +415,13 @@ const styles = StyleSheet.create({
   description: {
     ...type.body,
     color: colors.textSecondary,
+  },
+  infoBlock: {
+    gap: 2,
+  },
+  infoLabel: {
+    ...type.caption,
+    color: colors.text,
   },
   category: {
     gap: spacing.sm,

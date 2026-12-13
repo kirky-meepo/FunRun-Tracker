@@ -1,10 +1,11 @@
-// Tab navigator. Runners: Events, My runs, Results, Profile.
+// Tab navigator. Runners: Events, My runs, Prizes, Results, Profile.
 // Organizers: Overview, Events, Scan, Results, Accounts, Profile.
 // Bottom bar on phones, left sidebar from 768 px.
 import { Tabs } from 'expo-router';
 import {
   CalendarDays,
   Compass,
+  Gift,
   LayoutDashboard,
   ScanLine,
   Ticket,
@@ -45,6 +46,7 @@ export default function TabsLayout() {
       <Tabs.Protected guard={!isOrganizer} redirectTo="/overview">
         <Tabs.Screen name="index" options={{ title: 'Events', tabBarIcon: tabIcon(Compass) }} />
         <Tabs.Screen name="my-runs" options={{ title: 'My runs', tabBarIcon: tabIcon(Ticket) }} />
+        <Tabs.Screen name="prizes" options={{ title: 'Prizes', tabBarIcon: tabIcon(Gift) }} />
         <Tabs.Screen name="results" options={{ title: 'Results', tabBarIcon: tabIcon(Trophy) }} />
       </Tabs.Protected>
 
